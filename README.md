@@ -40,7 +40,7 @@ git clone <your-fork-or-this-repo>
 cd CioData
 python launcher.py             # auto-creates .venv, installs deps (mirror fallback), then runs
 # or: double-click run.bat (Windows)
-python selfcheck.py            # core self-checks (20+ items)
+python selfcheck.py            # core self-checks (120 items)
 ```
 
 `launcher.py` uses your **system Python** (3.9–3.12 recommended; 3.12 best for `customtkinter`), creates a local `.venv`, installs `requirements.txt` with mirror fallback, and starts the app.
@@ -62,6 +62,7 @@ To connect Databricks on the source build, double-click **`install_databricks.ba
 | 🧠 AI Backend | OpenAI-compatible API / local Ollama / Dify, three isolated backends |
 | 🧠 Prompts | 5 industry templates + custom business-term rules + advanced system-prompt editor; **separate zh/en prompts** |
 | 👁️ Visible Fields | Toggle columns to show; view-only, never touches data |
+| 🔄 **Session Restore** | Reopen and continue where you left off: data source, SQL (editor + last executed), checked columns, page, page size and AI chat |
 | 🌙 Theme / 🌐 Language | One-click light/dark toggle; Chinese/English UI switch (state preserved) |
 
 ### New: SQL Snippet Storage (v3.4)
@@ -89,6 +90,18 @@ The `📊 Chart` button sits next to **Export CSV** above the results table. It 
 - **Never flips to an impossible chart**: scatter needs two numeric columns — otherwise you get a hint and stay on the current type; the axis dropdowns only list columns that actually work
 
 Numbers over 10,000 are abbreviated (10K / 1.2M in English, 1.2万 / 1.3亿 in Chinese); large scatters are evenly sampled with the sample size shown in the hint bar.
+
+### New: Session Restore
+
+Close the app and reopen it — your work is still there. On startup CioData re-reads the last data source, replays the last successfully executed SQL, and restores the SQL editor text, checked columns, page and page size, plus the AI conversation.
+
+- **No DataFrame serialization**: the snapshot stores only a *reference* to the data source (path / sheet / row limit) and the view state — a few KB, never a stale copy of 100k rows. If the source file changed on disk, you get the current version.
+- **Two SQL slots**: the text in the editor (even if you edited it without running) and the last SQL that actually produced the result table are kept separately and replayed independently.
+- **Graceful degradation**: a moved/deleted file leaves your SQL and settings intact with a hint; empty files are reported; Databricks is **never auto-reconnected** (tokens and network are not touched at startup).
+- **Never overrides you**: if you load a file yourself before restore kicks in, restore steps aside. Restore also yields to the Ollama model scan (single background task slot).
+- **Off switch**: set `"restore_session": false` in `settings.json`. The snapshot is still written on close, so re-enabling works immediately.
+
+Stored in `settings.json` → `session` / `restore_session`. The snapshot contains **local file paths and your SQL/chat text** — it stays on your machine and is never uploaded. Only a normal exit (closing the window) writes it; a crash or forced kill leaves the previous snapshot untouched.
 
 ---
 
@@ -143,13 +156,14 @@ CioData/
 ├── launcher.py          # source launcher (venv + dependency self-check + mirror install)
 ├── config.py            # config center + 5 bilingual prompt templates
 ├── settings.py          # settings.json persistence
-├── i18n.py              # zh/en UI strings (220 fully-paired keys)
+├── session.py           # session snapshot validation / source probe / re-read
+├── i18n.py              # zh/en UI strings (226 fully-paired keys)
 ├── data_loader.py       # Excel/CSV/Databricks loading
 ├── sql_engine.py        # in-memory SQLite engine + read-only checks + timeout
 ├── charting.py          # chart engine: column profiling, smart defaults, Figure building
 ├── llm_client.py        # OpenAI-compatible / Dify client + Ollama model scan
 ├── ui/                  # CustomTkinter UI
-│   ├── app.py           # main window (language-switch rebuild, window icon)
+│   ├── app.py           # main window (language-switch rebuild, session restore, window icon)
 │   ├── sidebar.py       # left config panel
 │   ├── workspace.py     # SQL editor + results table
 │   ├── chart_window.py  # chart popup (single instance, follows data changes)
@@ -158,7 +172,7 @@ CioData/
 │   ├── sql_editor.py    # line-numbered highlighted editor
 │   ├── data_table.py    # paginated sortable table
 │   └── ...
-├── selfcheck.py         # core self-checks (82 items)
+├── selfcheck.py         # core self-checks (120 items)
 ├── generate_sample.py   # Chinese sample-data generator
 ├── generate_sample_en.py# English sample-data generator
 ├── assets/              # icon (icon.png / icon.ico)
@@ -184,10 +198,12 @@ Forks and redistribution are welcome, but modified builds must **not** be publis
 ### Scope
 - **This repository ships source** (Python source files + docs + assets) — readable, modifiable, runnable yourself.
 - **The portable bundle (zip with the embedded Python runtime) is not repo content**; it is published only as a GitHub Release binary attachment for users who don't want to install Python.
-- `settings.json` (holds API keys / Databricks tokens) is user-local data and is **never committed** (excluded in `.gitignore`).
+- `settings.json` (holds API keys / Databricks tokens / the session snapshot) is user-local data and is **never committed** (excluded in `.gitignore`).
 
 ### Privacy & Security
-- The app ships **no built-in API keys**; all keys are entered by you and stored locally in `settings.json` (plain text, local use only). Never share or commit a `settings.json` that contains keys.
+- The app ships **no built-in API keys**; all keys are entered by you and stored locally in `settings.json` (plain text, local use only).
+- `settings.json` holds API keys, Databricks tokens **and the session snapshot** (local file paths, SQL text, AI chat text). All of it stays on your machine as plain text; never share or commit it.
+- Session restore re-reads local files at startup but **never** reconnects to Databricks or sends any snapshot content to an AI service.
 - AI requests send only the **column schema** (field name + type + sample values) of the columns you select, plus your question text. The **data content itself is never uploaded** — whether that is acceptable depends on the privacy policy of the AI service you choose.
 - Databricks access is strictly read-only (multi-layer validation + connection-level `read_only`); your warehouse is never modified.
 - No telemetry of any kind.
@@ -197,7 +213,7 @@ Provided "as is", without warranty of any kind. Validate AI-generated SQL before
 
 ### Contributing
 Issues and Pull Requests are welcome. Before submitting:
-1. Keep zh/en copy in sync (`i18n.py` pairs zh/en keys one-to-one; currently 220 groups);
+1. Keep zh/en copy in sync (`i18n.py` pairs zh/en keys one-to-one; currently 226 groups);
 2. Any user-visible string must go through `i18n.t()` — no hard-coding;
 3. Follow the existing code style (type hints and Chinese comments are fine).
 

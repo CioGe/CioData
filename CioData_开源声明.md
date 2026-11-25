@@ -23,16 +23,17 @@ CioData 是一个本地运行的桌面小工具（Python + CustomTkinter + Tkint
 | AI 接入任选 | OpenAI 兼容 API / Ollama 本地模型 / Dify，三种后端配置互不污染 |
 | Databricks 只读 | 内置连接器 + 严格只读校验（拦截写操作、堆叠语句、注释绕过、CTE 夹带） |
 | 零安装便携版 | 自带 Python 3.12 运行时，解压即用，U 盘可携带 |
-| 中英双语 | 界面 220 键全量配对、一键切换；AI 提示词中英文各自独立（system_prompt / system_prompt_en） |
+| 中英双语 | 界面 226 键全量配对、一键切换；AI 提示词中英文各自独立（system_prompt / system_prompt_en） |
 | SQL 片段存储 | 右侧默认 10 槽位（可增减 1–50），名称显示 + 编辑弹窗 + 采用到 SQL 编辑器，持久化于 settings.json |
 | 一键出图 | 结果工具栏一键出图：饼图 / 柱状 / 折线 / 散点；按列类型自动选图，支持聚合与 Top N，数据变动自动重绘，可导出 200 dpi PNG |
+| 关闭后恢复会话 | 重开自动接回上次的数据源、SQL（编辑器 + 上次执行）、字段勾选、页码与 AI 对话；只存数据源引用与视图状态，不序列化数据本身 |
 
 ## 二、开源范围
 
 - **本仓库开源的是源码**（Python 源文件 + 文档 + 资源），任何人可以查阅、修改、自行运行。
 - **便携版（含内置 Python 运行时的 zip）不作为仓库内容**，仅作为 GitHub Release 的二进制附件发布，
   便于免装 Python 的用户直接下载使用。
-- `settings.json`（含 API Key / Databricks Token）属于用户本地数据，**不入库**，已在 `.gitignore` 排除。
+- `settings.json`（含 API Key / Databricks Token / 会话快照）属于用户本地数据，**不入库**，已在 `.gitignore` 排除。
 
 ## 三、许可证
 

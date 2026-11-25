@@ -144,7 +144,8 @@ def main():
     import re as _re
     ui_missing = []
     _here = os.path.dirname(os.path.abspath(__file__))
-    for fn in ("ui/chart_window.py", "ui/data_table.py", "ui/workspace.py"):
+    for fn in ("ui/app.py", "ui/sidebar.py", "ui/chart_window.py",
+               "ui/data_table.py", "ui/workspace.py"):
         path = os.path.join(_here, fn)
         if not os.path.exists(path):
             continue
@@ -300,6 +301,134 @@ def main():
     finally:
         if os.path.exists(tmp):
             os.remove(tmp)
+
+    # ---------- 8. 会话恢复 ----------
+    print("\n[8] 会话恢复（快照校验 / 数据源探测 / 重新读取）")
+    import session as _sess
+
+    check("empty_session 可被 normalize 接受",
+          _sess.normalize(_sess.empty_session()) is not None)
+    for bad in (None, [], "junk", 3, {}, {"v": 999}):
+        check(f"脏快照被丢弃: {str(bad)[:14]}", _sess.normalize(bad) is None)
+
+    clamped = _sess.normalize({
+        "v": _sess.SCHEMA_VERSION,
+        "sql": "SELECT * FROM df -- " + "x" * 30000,
+        "result_sql": "SELECT 1 FROM df", "has_result": True,
+        "page": -5, "page_size": None,
+        "visible_columns": ["城市", 123, None, "销售额"],
+        "source": {"kind": "hacker", "path": "C:/x.xlsx"},
+    })
+    check("超长 SQL 被截断", len(clamped["sql"]) == _sess.MAX_SQL_LEN)
+    check("非法页码回退为 1", clamped["page"] == 1)
+    check("非法 source kind 被丢弃", clamped["source"] is None)
+    check("勾选列只保留字符串", clamped["visible_columns"] == ["城市", "销售额"])
+    check("has_result 需 result_sql 非空", clamped["has_result"] is True)
+    check("result_sql 为空时 has_result 为假",
+          _sess.normalize({"v": _sess.SCHEMA_VERSION, "result_sql": "",
+                           "has_result": True})["has_result"] is False)
+    check("page_size=None 保持 None",
+          _sess.normalize({"v": _sess.SCHEMA_VERSION})["page_size"] is None)
+
+    chat = _sess.normalize({
+        "v": _sess.SCHEMA_VERSION,
+        "chat_log": [["user", "按城市汇总"], ("sql", "SELECT 城市 FROM df"),
+                     ["bogus", "应丢弃"], ["error", 123], "垃圾"],
+        "chat_history": [{"role": "user", "content": "帮我写SQL"},
+                         {"role": "system", "content": "应丢弃"},
+                         {"role": "assistant", "content": "SELECT 1"}, 42],
+    })
+    check("聊天日志只保留合法 (kind, str)",
+          chat["chat_log"] == [["user", "按城市汇总"], ["sql", "SELECT 城市 FROM df"]],
+          chat["chat_log"])
+    check("LLM 上下文只保留 user/assistant",
+          len(chat["chat_history"]) == 2
+          and chat["chat_history"][0]["role"] == "user", chat["chat_history"])
+    check("脏聊天字段退化为列表",
+          _sess.normalize({"v": 1, "chat_log": "junk",
+                           "chat_history": {}})["chat_log"] == [])
+
+    check("source_status: 空数据源", _sess.source_status(None)[0] == "none")
+    check("source_status: 云端不自动重连",
+          _sess.source_status({"kind": "databricks"})[0] == "databricks")
+    check("source_status: 文件不存在",
+          _sess.source_status({"kind": "file", "path": "Z:/no/such.xlsx"})[0] == "missing")
+
+    with tempfile.TemporaryDirectory(prefix="_ciodata_session_") as td:
+        txt = os.path.join(td, "note.txt")
+        with open(txt, "w", encoding="utf-8") as f:
+            f.write("x")
+        check("source_status: 扩展名不支持",
+              _sess.source_status({"kind": "file", "path": txt})[0] == "unsupported")
+
+        csv_ok = os.path.join(td, "data.csv")
+        with open(csv_ok, "w", encoding="utf-8") as f:
+            f.write("城市,销售额\n北京,100\n上海,200\n广州,300\n")
+        csv_src = {"kind": "file", "path": csv_ok, "sheet": None,
+                   "limit": 0, "name": "data.csv"}
+        check("source_status: CSV 可用", _sess.source_status(csv_src)[0] == "ok")
+        df_r, err = _sess.load_source(csv_src)
+        check("CSV 可重新读取",
+              not err and df_r is not None and len(df_r) == 3
+              and list(df_r.columns) == ["城市", "销售额"], err)
+        df_r2, err2 = _sess.load_source({**csv_src, "limit": 2})
+        check("行数上限在重读时生效", not err2 and len(df_r2) == 2, err2)
+
+        empty_csv = os.path.join(td, "empty.csv")
+        with open(empty_csv, "w", encoding="utf-8") as f:
+            f.write("城市,销售额\n")
+        df_e, err_e = _sess.load_source({"kind": "file", "path": empty_csv})
+        check("空文件识别为 empty", df_e is None and err_e == "empty", err_e)
+        df_m, err_m = _sess.load_source({"kind": "file",
+                                          "path": os.path.join(td, "gone.csv")})
+        check("缺失文件识别为 missing", df_m is None and err_m == "missing", err_m)
+
+        check("display_name 回退到文件名",
+              _sess.display_name({"kind": "file", "path": csv_ok}) == "data.csv")
+        check("display_name 优先用快照名",
+              _sess.display_name({"kind": "file", "path": csv_ok,
+                                  "name": "我的数据"}) == "我的数据")
+
+        s0 = Settings(path=os.path.join(td, "brand_new.json"))
+        check("默认开启会话恢复", s0.get("restore_session") is True)
+        check("默认 session 为空字典", s0.get("session") == {})
+
+    if os.path.exists(sample):
+        src = {"kind": "sample", "path": sample, "sheet": None,
+               "limit": 0, "name": os.path.basename(sample)}
+        check("source_status: 示例 Excel 可用", _sess.source_status(src)[0] == "ok")
+        df_s, err_s = _sess.load_source(src)
+        check("示例 Excel 可重新读取",
+              not err_s and df_s is not None and len(df_s) == 500, err_s)
+        sheet_names, _ = list_excel_sheets(sample)
+        if sheet_names:
+            df_s2, err_s2 = _sess.load_source({**src, "sheet": sheet_names[0]})
+            check("指定 sheet 可重新读取",
+                  not err_s2 and df_s2 is not None and len(df_s2) == 500, err_s2)
+
+    tmp_s = os.path.join(tempfile.gettempdir(), "_ciodata_session_settings.json")
+    try:
+        s = Settings(path=tmp_s)
+        s.set("session", _sess.normalize({
+            "v": 1, "sql": "SELECT * FROM df", "page": 3,
+            "chat_log": [["user", "继续"], ["sql", "SELECT 1"]],
+            "source": {"kind": "file", "path": sample, "name": "data.xlsx"}}))
+        s.save()
+        back = _sess.normalize(Settings(path=tmp_s).get("session", {}))
+        check("快照写入 settings.json 并可读回",
+              back is not None and back["sql"] == "SELECT * FROM df"
+              and back["page"] == 3 and back["source"]["kind"] == "file")
+        check("聊天日志可随快照往返",
+              back["chat_log"] == [["user", "继续"], ["sql", "SELECT 1"]])
+    finally:
+        if os.path.exists(tmp_s):
+            os.remove(tmp_s)
+
+    # 接线守卫：防止后续改动把「关闭时保存 / 启动时恢复」误删
+    app_src = open(os.path.join(_PROJECT, "ui", "app.py"), encoding="utf-8").read()
+    check("App 关闭时写会话快照", "_session_snapshot()" in app_src)
+    check("App 启动时读会话快照", "restore_session" in app_src)
+    check("App 有恢复流程入口", "_try_restore_session" in app_src)
 
     print("\n" + "=" * 56)
     if _FAIL == 0:

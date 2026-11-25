@@ -44,6 +44,10 @@ _DEFAULTS = {
     "sql_snippet_slots": 10,
     # 图表：记住上次的类型/聚合/排序/TopN/XY（空字典=首次使用，走智能默认）
     "chart_prefs": {},
+    # 会话恢复：重开时接着上次的数据源 / SQL / 勾选 / 页码。
+    # 只存数据源引用与视图状态，不存数据本身；详见 session.py
+    "restore_session": True,
+    "session": {},
     # Databricks
     "db_host": "",
     "db_http_path": "",

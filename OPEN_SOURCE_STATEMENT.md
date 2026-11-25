@@ -19,15 +19,16 @@ Key features:
 | Pluggable AI | OpenAI-compatible API / local Ollama models / Dify — three backends, isolated configs |
 | Databricks read-only | Built-in connector + strict read-only validation (blocks writes, stacked statements, comment bypass, CTE smuggling) |
 | Zero-install portable | Bundled Python 3.12 runtime, extract-and-run, USB-portable |
-| Bilingual | UI fully paired (220 zh/en keys), one-click switch; **separate zh/en AI prompts** (`system_prompt` / `system_prompt_en`) |
+| Bilingual | UI fully paired (226 zh/en keys), one-click switch; **separate zh/en AI prompts** (`system_prompt` / `system_prompt_en`) |
 | SQL Snippet Storage | 10 slots by default (adjustable 1–50 via − / +): name display + edit popup + adopt into the SQL editor, persisted in `settings.json` |
 | One-click charts | Pie / bar / line / scatter from the results toolbar; smart defaults from column profiling, aggregation + Top N, live redraw when data changes, PNG export at 200 dpi |
+| Session restore | Reopen and continue with the last data source, SQL (editor text + last executed), checked columns, page and AI chat; stores only a source reference and view state, never the DataFrame |
 
 ## 2. Open Source Scope
 
 - **This repository publishes source code** (Python sources + docs + assets). Anyone may read, modify, and run it.
 - **The portable bundle (the zip with the embedded Python runtime) is NOT part of the repository**; it is published only as a binary attachment on GitHub Releases, so users without Python can download and run it directly.
-- `settings.json` (which holds your API Key / Databricks Token) is local user data and is **excluded from the repo** via `.gitignore`.
+- `settings.json` (which holds your API Key / Databricks Token / session snapshot) is local user data and is **excluded from the repo** via `.gitignore`.
 
 ## 3. License
 

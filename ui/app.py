@@ -20,6 +20,7 @@ from .sql_snippets import SqlSnippetsPanel
 
 import config
 import i18n
+import session
 from settings import Settings
 from data_loader import load_excel, load_csv, load_from_databricks, list_excel_sheets
 from sql_engine import execute_sql, get_schema_hint, apply_column_visibility
@@ -73,6 +74,19 @@ class App(ctk.CTk):
         self._last_status = ""     # 状态栏最近文案
         self._chart_win = None     # 图表弹窗（单例）
 
+        # ---------- 会话恢复 ----------
+        # 只保存「数据源引用 + 视图进度」，绝不序列化 DataFrame，详见 session.py
+        self._session_source = None    # {"kind","path","sheet","limit","name"}
+        self._result_sql = ""          # 上次成功执行的 SQL（重开时回放）
+        self._restore_done = False
+        self._restore_snapshot = None
+        if self.settings.get("restore_session", True):
+            try:
+                self._restore_snapshot = session.normalize(
+                    self.settings.get("session", {}))
+            except Exception:
+                self._restore_snapshot = None
+
         # ---------- 任务器 ----------
         self.tasks = TaskRunner(self)
 
@@ -89,6 +103,10 @@ class App(ctk.CTk):
         # Ollama 后端：延迟自动扫描本地模型（等界面就绪）
         if self.sidebar._current_backend() == "ollama":
             self.after(600, self._scan_ollama)
+        # 会话恢复：等界面映射完成再跑。TaskRunner 只有单任务槽，
+        # _try_restore_session / _scan_ollama 两侧都做 busy 让位，谁先谁后都不冲突。
+        if self._restore_snapshot:
+            self.after(350, self._try_restore_session)
     # ==================== 布局 ====================
     def _build_titlebar(self):
         # 工具条：OS 标题栏已有应用名，这里只放数据源 chip / 语言 / 主题等功能件
@@ -287,13 +305,27 @@ class App(ctk.CTk):
                 raise TaskFailed(i18n.t("err.only_xlsx"))
             return df
 
-        self._run_load_task(work, f"{os.path.basename(path)}" + (f" / {sheet}" if sheet else ""))
+        source = {
+            "kind": "file",
+            "path": os.path.abspath(path),
+            "sheet": sheet,
+            "limit": int(limit or 0),
+            "name": os.path.basename(path) + (f" / {sheet}" if sheet else ""),
+        }
+        self._run_load_task(work, source["name"], source=source)
 
     def _load_sample(self):
         if not os.path.exists(SAMPLE_FILE):
             self.workspace.show_msg(i18n.t("err.sample_missing"), "error")
             return
-        self._run_load_task(self._load_sample_df, "示例销售数据.xlsx")
+        source = {
+            "kind": "sample",
+            "path": os.path.abspath(SAMPLE_FILE),
+            "sheet": None,
+            "limit": 0,
+            "name": os.path.basename(SAMPLE_FILE),
+        }
+        self._run_load_task(self._load_sample_df, source["name"], source=source)
 
     def _load_sample_df(self):
         sheets, err = load_excel(SAMPLE_FILE, sheet_name=0)
@@ -311,16 +343,26 @@ class App(ctk.CTk):
                 raise TaskFailed(err)
             return df
 
-        self._run_load_task(work, f"Databricks: {cfg.get('db_catalog', '')}.{cfg.get('db_schema', '')}")
+        # 云端数据源只记「类型 + 展示名」，不把 host / token / query 写进会话快照
+        # （凭据本来就由 settings 单独保存，没必要再复制一份）
+        source = {
+            "kind": "databricks",
+            "path": "",
+            "sheet": None,
+            "limit": 0,
+            "name": f"Databricks: {cfg.get('db_catalog', '')}.{cfg.get('db_schema', '')}",
+        }
+        self._run_load_task(work, source["name"], source=source)
 
-    def _run_load_task(self, work, source_name):
+    def _run_load_task(self, work, source_name, source=None):
         self._set_task(i18n.t("task.loading"))
 
         def on_start():
             self.sidebar.set_source_status(i18n.t("src.loading"), ok=True)
 
         def on_success(df):
-            self._on_data_loaded(df, source_name)
+            # 只有真正加载成功才提交数据源引用，失败时保留上一次的引用
+            self._on_data_loaded(df, source_name, source=source)
 
         def on_error(err):
             self.sidebar.set_source_status(err, ok=False)
@@ -333,13 +375,15 @@ class App(ctk.CTk):
         self.tasks.run(i18n.t("task.loading"), work, on_success=on_success,
                        on_error=on_error, on_start=on_start, on_finish=on_finish)
 
-    def _on_data_loaded(self, df, source_name):
+    def _on_data_loaded(self, df, source_name, source=None):
         if df is None or len(df) == 0:
             self.workspace.show_msg(i18n.t("ws.empty_result"), "warn")
             return
         self.loaded_df = df.copy()
         self.result_df = df.copy()
         self.source_name = source_name
+        self._session_source = source          # 新数据源 → 引用换成新的
+        self._result_sql = ""                  # 换了数据，旧的 SQL 结果不再可回放
         self.sidebar.set_columns(list(df.columns))
         self.sidebar.set_source_status(i18n.t("src.loaded", name=source_name,
                                               rows=f"{len(df):,}", cols=len(df.columns)))
@@ -353,7 +397,7 @@ class App(ctk.CTk):
         self.chat.reset()
 
     # ==================== SQL 执行 ====================
-    def _run_sql(self, sql):
+    def _run_sql(self, sql, on_success_extra=None, on_error_extra=None):
         if self.loaded_df is None:
             self.workspace.show_msg(i18n.t("ws.need_data"), "warn")
             return
@@ -369,6 +413,7 @@ class App(ctk.CTk):
 
         def on_success(result):
             self.result_df = result
+            self._result_sql = sql        # 记下「上次成功执行的 SQL」供会话恢复回放
             # 保留用户对原始列的勾选状态，新增列自动勾选
             old_vis = set(self.sidebar.get_visible_columns())
             checked = [c for c in result.columns
@@ -382,10 +427,14 @@ class App(ctk.CTk):
                                            cols=len(result.columns)), "ok")
             self._set_status(i18n.t("status.sql_ok", rows=f"{len(result):,}",
                                     cols=len(result.columns)))
+            if on_success_extra:
+                on_success_extra(result)
 
         def on_error(err):
             self.workspace.show_msg(err, "error")
             self._set_status(i18n.t("status.sql_fail"))
+            if on_error_extra:
+                on_error_extra(err)
 
         def on_finish():
             self._set_task("")
@@ -397,6 +446,7 @@ class App(ctk.CTk):
         if self.loaded_df is None:
             return
         self.result_df = self.loaded_df.copy()
+        self._result_sql = ""        # 回到原始视图，没有需要回放的 SQL
         self.sidebar.set_columns(list(self.loaded_df.columns))
         view = apply_column_visibility(self.result_df, self.sidebar.get_visible_columns())
         self.workspace.set_data(view,
@@ -547,7 +597,13 @@ class App(ctk.CTk):
         if backend == "ollama" and hasattr(self, "sidebar"):
             self._scan_ollama()
 
-    def _scan_ollama(self):
+    def _scan_ollama(self, attempt=0):
+        # 会话恢复启动时可能正占用唯一的后台任务槽。tasks.run 遇到 busy 会
+        # 直接回调 on_error，把状态栏刷成一条假的「扫描失败」；这里排队等空闲。
+        if self.tasks.busy:
+            if attempt < 60:
+                self.after(200, lambda: self._scan_ollama(attempt + 1))
+            return
         # Ollama 专用地址（settings.json 独立配置，绝不用其他后端的 base_url）
         base_url = self.sidebar.get_ollama_base_url()
         self._set_status(i18n.t("status.ollama_scanning"))
@@ -710,10 +766,175 @@ class App(ctk.CTk):
         except Exception:
             pass
 
+    # ==================== 会话恢复 ====================
+    def _try_restore_session(self, snapshot=None, attempt=0):
+        """等界面就绪、且后台任务槽空闲再恢复，避免和 Ollama 自动扫描抢槽。
+
+        恢复只是一次「自动加载」：如果用户已经手动选了文件/正在跑任务，
+        就完全让位，绝不覆盖用户当前的进度。
+        """
+        snap = snapshot if snapshot is not None else self._restore_snapshot
+        if self._restore_done or not snap:
+            return
+        if self.loaded_df is not None:
+            self._restore_done = True
+            return
+        if self.tasks.busy:
+            if attempt < 60:                       # 最多让位约 12 秒
+                self.after(200, lambda: self._try_restore_session(snap, attempt + 1))
+                return
+            # 任务槽被长期占用（例如 Ollama 扫描超时）：不硬抢，
+            # 至少把不需要后台线程的 SQL 文本 / 引用 / 对话先放回去。
+            self._restore_done = True
+            self._restore_text_progress(snap)
+            self._restore_chat(snap)
+            return
+        self._restore_done = True
+        self._begin_restore(snap)
+
+    def _restore_text_progress(self, snap):
+        """不依赖后台任务的那部分进度：数据源引用、SQL 编辑器文本、待回放 SQL。"""
+        self._session_source = snap.get("source")
+        self._result_sql = snap.get("result_sql", "")
+        if snap.get("sql"):
+            self.workspace.set_sql(snap["sql"])
+
+    def _begin_restore(self, snap):
+        src = snap.get("source")
+        code, path = session.source_status(src)
+        name = session.display_name(src)
+
+        # 无论数据源读不读得到，先把 SQL 文本和引用放回界面 ——
+        # 用户要的是「不要一切清空」，哪怕只剩一条 SQL 也是进度。
+        self._restore_text_progress(snap)
+
+        if code == "none":
+            self._restore_chat(snap)
+            return                                  # 只有 SQL 进度，没有数据源
+        if code == "databricks":
+            self._restore_notice("session.skip_db", snap)
+            return
+        if code in ("missing", "unsupported"):
+            self._session_source = None             # 源文件已不存在，别反复报错
+            self._restore_notice("session.missing", snap, name=name or path or "?")
+            return
+
+        # code == "ok"：后台重新读文件，主线程不卡
+        self.tasks.run(
+            i18n.t("task.restore"),
+            lambda: session.load_source(src),
+            on_success=lambda packed: self._on_restore_loaded(packed, snap),
+            on_error=lambda err: self._restore_notice("session.load_failed", snap, err=err),
+            on_start=lambda: self._set_task(i18n.t("task.restore")),
+            on_finish=lambda: self._set_task(""),
+        )
+
+    def _on_restore_loaded(self, packed, snap):
+        df, err = packed if isinstance(packed, tuple) else (None, "empty")
+        src = snap.get("source")
+        if err or df is None:
+            self._session_source = None
+            if err == "empty":
+                self._restore_notice("session.empty", snap)
+            else:
+                self._restore_notice("session.load_failed", snap, err=err or "?")
+            return
+        try:
+            self._on_data_loaded(df, session.display_name(src), source=src)
+            self._result_sql = snap.get("result_sql", "")
+            if snap.get("has_result") and self._result_sql:
+                # 回放上次那条成功执行的 SQL；回放结束后再恢复勾选列/页码/编辑器文本。
+                # 回放失败也算「恢复成功」：数据已在，只是 SQL 过期了，给个软提示。
+                self._run_sql(
+                    self._result_sql,
+                    on_success_extra=lambda _r: self._restore_view_state(snap),
+                    on_error_extra=lambda e: self._restore_view_state(
+                        snap, note=i18n.t("session.load_failed", err=e)),
+                )
+            else:
+                self._restore_view_state(snap)
+        except Exception as e:
+            self._restore_notice("session.load_failed", snap, err=e)
+
+    def _restore_view_state(self, snap, note=""):
+        """数据/SQL 就绪后，恢复字段勾选、分页位置、SQL 编辑器文本。"""
+        try:
+            cols = [c for c in snap.get("visible_columns", [])
+                    if c in self.result_df.columns]
+            if cols:
+                # set_columns 会触发 _on_columns_changed → 已把视图刷成勾选后的样子
+                self.sidebar.set_columns(list(self.result_df.columns), checked=cols)
+        except Exception:
+            pass
+        try:
+            tbl = self.workspace.table
+            ps = int(snap.get("page_size") or self.settings.get(
+                "page_size", config.DEFAULT_PAGE_SIZE))
+            tbl.page_size = ps
+            tbl.size_var.set(str(ps))
+            tbl.page = int(snap.get("page") or 1)
+            tbl.refresh()
+        except Exception:
+            pass
+        self.workspace.set_sql(snap.get("sql") or self._result_sql
+                               or config.DEFAULT_SQL)
+        self._last_checked = self.sidebar.get_visible_columns()
+        msg = note or i18n.t("session.restored",
+                             name=session.display_name(snap.get("source")))
+        self.workspace.show_msg(msg, "warn" if note else "ok")
+        self._set_status(msg)
+        self._restore_chat(snap)
+
+    def _restore_chat(self, snap):
+        """恢复 AI 对话气泡与 LLM 上下文。必须在 _on_data_loaded 之后调用
+        （它会 chat.reset() 清空同一个列表）。chat_log 用切片原地赋值，
+        保持 ChatPanel._log 与 App.chat_log 是同一个对象。"""
+        if getattr(self, "_chat_restored", False):
+            return
+        self._chat_restored = True
+        self.chat_log[:] = [tuple(x) for x in snap.get("chat_log", [])]
+        self.chat_history[:] = [dict(x) for x in snap.get("chat_history", [])]
+        if self.chat_log:
+            self.chat.render_log()
+
+    def _restore_notice(self, key, snap=None, **kwargs):
+        msg = i18n.t(key, **kwargs)
+        self.workspace.show_msg(msg, "warn")
+        self._set_status(msg)
+        if snap is not None:
+            self._restore_chat(snap)
+
+    def _session_snapshot(self):
+        """关闭时收集快照。只存引用与视图状态，不序列化任何 DataFrame。"""
+        snap = session.empty_session()
+        snap["source"] = self._session_source
+        try:
+            snap["sql"] = self.workspace.get_sql()
+        except Exception:
+            pass
+        snap["result_sql"] = self._result_sql or ""
+        snap["has_result"] = bool(snap["result_sql"]) and self.result_df is not None
+        try:
+            snap["visible_columns"] = [str(c) for c in self.sidebar.get_visible_columns()]
+        except Exception:
+            pass
+        try:
+            tbl = self.workspace.table
+            snap["page"] = int(tbl.page)
+            snap["page_size"] = int(tbl.page_size)
+        except Exception:
+            pass
+        # AI 对话：渲染日志 + LLM 上下文，都是纯字符串，重开后可继续接着问
+        snap["chat_log"] = [list(x) for x in self.chat_log]
+        snap["chat_history"] = [dict(x) for x in self.chat_history]
+        # 再洗一遍：任何类型异常都在这里被夹回安全值，settings.json 永远写不坏
+        return session.normalize(snap) or session.empty_session()
+
     # ==================== 关闭 ====================
     def _on_close(self):
         try:
             self.settings.set("window_geometry", self.geometry())
+            self.settings.set("session", self._session_snapshot())
             self.settings.save()
         except Exception:
             pass

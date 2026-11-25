@@ -166,6 +166,14 @@ _STRINGS = {
         "task.export": "导出CSV...",
         "task.reading": "读取结构...",
         "task.test": "测试连接...",
+        "task.restore": "恢复上次会话...",
+
+        # ==================== 会话恢复 ====================
+        "session.restored": "已恢复上次会话：{name} · 数据、SQL、字段勾选与页码已还原",
+        "session.missing": "上次的数据源不可用（{name}），SQL 与配置已保留，请重新加载数据",
+        "session.skip_db": "上次的数据来自 Databricks，未自动重连；SQL 与配置已保留",
+        "session.load_failed": "恢复上次数据失败：{err}",
+        "session.empty": "上次的数据文件已无有效数据，已保留 SQL 与配置",
 
         # ==================== 对话框 ====================
         "dialog.export_title": "导出当前视图为CSV",
@@ -426,6 +434,14 @@ _STRINGS = {
         "task.export": "Exporting CSV...",
         "task.reading": "Reading structure...",
         "task.test": "Testing connection...",
+        "task.restore": "Restoring last session...",
+
+        # Session restore
+        "session.restored": "Last session restored: {name} — data, SQL, columns and page kept",
+        "session.missing": "Last data source is unavailable ({name}). SQL and settings were kept; please reload the data",
+        "session.skip_db": "Last session used Databricks — not reconnected automatically. SQL and settings were kept",
+        "session.load_failed": "Could not restore last session: {err}",
+        "session.empty": "Last data file has no valid rows; SQL and settings were kept",
 
         # Dialogs
         "dialog.export_title": "Export current view as CSV",

@@ -23,5 +23,7 @@
   "db_query": "SELECT * FROM your_table LIMIT 1000",
   "sql_snippet_slots": 10,
   "sql_snippets": [],
-  "chart_prefs": {}
+  "chart_prefs": {},
+  "restore_session": true,
+  "session": {}
 }
