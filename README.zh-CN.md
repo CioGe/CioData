@@ -40,7 +40,7 @@ git clone <your-fork-or-this-repo>
 cd CioData
 python launcher.py             # 自动创建 .venv、装依赖（多镜像回退）后启动
 # 或直接双击 run.bat（Windows）
-python selfcheck.py            # 核心逻辑自检（134 项）
+python selfcheck.py            # 核心逻辑自检（140 项）
 ```
 
 `launcher.py` 使用**本机 Python**（推荐 3.12；3.9–3.12 均可，`customtkinter` 在 3.12 上最稳），自动创建本地 `.venv`、按 `requirements.txt` 安装依赖（清华/阿里/官方镜像自动回退），然后启动应用。
@@ -129,6 +129,8 @@ AI 面板顶部可切「对话 / 日志」。每次提问生成一条 Run，按 
 
 包根目录的 `YAML编辑器.html` 双击用浏览器打开即可（Chrome / Edge 推荐），完全离线、不依赖 Python。表单式维护基本信息 / 指标 / 维度 / 时间预设，同义词和枚举值用逗号分隔输入，底部实时预览 YAML 并即时校验。支持「打开」现有文件继续编辑、「保存」写回原文件（浏览器不支持时下载后手动覆盖）。不懂 YAML 语法也能维护业务口径。
 
+顶部「最近文件」下拉可在最近打开过的 YAML 之间快速切换（Chrome / Edge 会记住文件授权，再次切换无需重选路径，其他浏览器需重新选一次）；「🌐 EN / 中文」按钮一键切换界面语言，骨架示例也会跟着切换，已填内容不会被覆盖。
+
 ---
 
 ## 🔒 只读保证
@@ -201,7 +203,7 @@ CioData/
 │   ├── sql_editor.py    # 行号 + 高亮编辑器
 │   ├── data_table.py    # 分页排序表格
 │   └── ...
-├── selfcheck.py         # 自检（134 项）
+├── selfcheck.py         # 自检（140 项）
 ├── generate_sample.py   # 中文示例数据生成
 ├── generate_sample_en.py# 英文示例数据生成
 ├── assets/              # 图标（icon.png / icon.ico）

@@ -40,7 +40,7 @@ git clone <your-fork-or-this-repo>
 cd CioData
 python launcher.py             # auto-creates .venv, installs deps (mirror fallback), then runs
 # or: double-click run.bat (Windows)
-python selfcheck.py            # core self-checks (134 items)
+python selfcheck.py            # core self-checks (140 items)
 ```
 
 `launcher.py` uses your **system Python** (3.9–3.12 recommended; 3.12 best for `customtkinter`), creates a local `.venv`, installs `requirements.txt` with mirror fallback, and starts the app.
@@ -129,6 +129,8 @@ Logs are **memory-only** — closing the app clears them. Nothing is written to 
 
 `YAML编辑器.html` in the package root opens directly in a browser (Chrome / Edge recommended), fully offline and with no Python dependency. Edit meta / metrics / dimensions / time presets through forms — synonyms and enum values are comma-separated; the YAML preview updates live with instant validation. Open an existing file to keep editing, and save back to the same file (or download if the browser denies direct write). No indentation, brackets or quoting needed.
 
+The "Recent files" dropdown switches between recently opened YAML files (Chrome / Edge remember file permission, so no re-picking is needed; other browsers ask once more). The "🌐 EN / 中文" button switches the UI language on the fly, including the skeleton example — your existing edits are preserved.
+
 ---
 
 ## 🔒 Read-Only Guarantee
@@ -200,7 +202,7 @@ CioData/
 │   ├── sql_editor.py    # line-numbered highlighted editor
 │   ├── data_table.py    # paginated sortable table
 │   └── ...
-├── selfcheck.py         # core self-checks (134 items)
+├── selfcheck.py         # core self-checks (140 items)
 ├── generate_sample.py   # Chinese sample-data generator
 ├── generate_sample_en.py# English sample-data generator
 ├── assets/              # icon (icon.png / icon.ico)

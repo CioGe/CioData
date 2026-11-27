@@ -17,15 +17,16 @@
   body{margin:0;background:var(--bg);color:var(--text);font:13px/1.55 var(--ui)}
   header{position:sticky;top:0;z-index:10;background:rgba(20,20,26,.96);backdrop-filter:blur(8px);
     border-bottom:1px solid var(--border);padding:14px 22px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
-  h1{font-size:15px;margin:0 14px 0 0;font-weight:600;letter-spacing:.2px}
+  h1{font-size:15px;margin:0 8px 0 0;font-weight:600;letter-spacing:.2px}
   h1 small{color:var(--text3);font-weight:400;margin-left:8px;font-size:11px}
   button{font:inherit;border:1px solid var(--border);background:var(--surface2);color:var(--text);
-    border-radius:7px;padding:7px 13px;cursor:pointer;transition:.15s}
+    border-radius:7px;padding:7px 13px;cursor:pointer;transition:.15s;white-space:nowrap}
   button:hover{background:var(--border)}
   button.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
   button.primary:hover{background:var(--accent-hover)}
   button.danger{color:var(--err)}
   button.small{padding:3px 9px;font-size:11px}
+  #recentSelect{width:150px;padding:6px 8px;font-size:11px}
   #fileName{color:var(--text3);font-size:11px;margin-left:auto;font-family:var(--mono)}
   main{max-width:1100px;margin:0 auto;padding:22px 22px 60px;display:grid;grid-template-columns:1fr 400px;gap:20px}
   @media(max-width:900px){main{grid-template-columns:1fr}}
@@ -51,6 +52,7 @@
   .card-head input{width:150px;font-family:var(--mono);font-size:11px;background:var(--bg)}
   .card-head .sp{flex:1}
   .note{color:var(--text3);font-size:11px;margin-top:9px;line-height:1.7}
+  code{font-family:var(--mono);color:var(--text2)}
   .side{position:sticky;top:76px;align-self:start}
   #preview{width:100%;height:440px;font-family:var(--mono);font-size:11.5px;line-height:1.5;
     background:var(--bg);white-space:pre;overflow:auto}
@@ -67,10 +69,12 @@
 </head>
 <body>
 <header>
-  <h1>语义层 YAML 编辑器 <small>表单维护 · 无需手写缩进</small></h1>
-  <button id="btnOpen">📂 打开</button>
-  <button id="btnNew">✨ 新建 / 加载骨架</button>
-  <button id="btnSave" class="primary">💾 保存</button>
+  <h1><span data-i18n="title">语义层 YAML 编辑器</span><small data-i18n="titleSub">表单维护 · 无需手写缩进</small></h1>
+  <button id="btnOpen" data-i18n="open">📂 打开</button>
+  <select id="recentSelect" title="快速切换最近打开的文件"></select>
+  <button id="btnNew" data-i18n="newFile">✨ 新建 / 加载骨架</button>
+  <button id="btnSave" class="primary" data-i18n="save">💾 保存</button>
+  <button id="btnLang" data-i18n="langBtn">🌐 EN</button>
   <span id="fileName">（未保存）</span>
   <input type="file" id="fileInput" accept=".yaml,.yml,.txt">
 </header>
@@ -78,49 +82,46 @@
 <main>
   <div id="form">
     <section>
-      <div class="sec-head"><h2>基本信息</h2><span class="hint">meta · 语义层名称与目标表</span></div>
+      <div class="sec-head"><h2 data-i18n="metaTitle">基本信息</h2><span class="hint" data-i18n="metaHint">meta · 语义层名称与目标表</span></div>
       <div class="sec-body">
         <div class="grid">
-          <div class="field"><label>名称 <b>*</b></label><input data-meta="name" placeholder="例：OTA 升级语义层"></div>
-          <div class="field"><label>目标表 <b>*</b></label><input data-meta="table" class="mono" placeholder="本地数据固定填 df"></div>
-          <div class="field"><label>描述</label><input data-meta="description" placeholder="一句话说明这个语义层管什么业务"></div>
-          <div class="field"><label>时间列</label><input data-meta="time_column" class="mono" placeholder="例：event_time"></div>
+          <div class="field"><label data-i18n="fName">名称 <b>*</b></label><input data-meta="name" data-i18n-ph="fNamePh" placeholder="例：OTA 升级语义层"></div>
+          <div class="field"><label data-i18n="fTable">目标表 <b>*</b></label><input data-meta="table" class="mono" data-i18n-ph="fTablePh" placeholder="本地数据固定填 df"></div>
+          <div class="field"><label data-i18n="fDesc">描述</label><input data-meta="description" data-i18n-ph="fDescPh" placeholder="一句话说明这个语义层管什么业务"></div>
+          <div class="field"><label data-i18n="fTime">时间列</label><input data-meta="time_column" class="mono" data-i18n-ph="fTimePh" placeholder="例：event_time"></div>
         </div>
-        <div class="note">业务条件和时间片段是 SQL 片段，要按目标数据源方言写：Databricks 用 Spark SQL（<code>date_sub(current_date(), 7)</code>），本地 Excel/CSV 用 SQLite（<code>date('now','-7 day')</code>）。</div>
+        <div class="note" data-i18n="dialectNote">业务条件和时间片段是 SQL 片段，要按目标数据源方言写。</div>
       </div>
     </section>
 
     <section>
-      <div class="sec-head"><h2>指标 metrics</h2><span class="hint">业务口径写进「业务条件」</span>
-        <span class="sp" style="flex:1"></span><button class="small" onclick="addCard('metrics')">＋ 新增指标</button></div>
+      <div class="sec-head"><h2 data-i18n="metricsTitle">指标 metrics</h2><span class="hint" data-i18n="metricsHint">业务口径写进「业务条件」</span>
+        <span style="flex:1"></span><button class="small" onclick="addCard('metrics')" data-i18n="addMetric">＋ 新增指标</button></div>
       <div class="sec-body" id="sec-metrics"></div>
     </section>
 
     <section>
-      <div class="sec-head"><h2>维度 dimensions</h2><span class="hint">枚举白名单留空 = 开放维度</span>
-        <span style="flex:1"></span><button class="small" onclick="addCard('dimensions')">＋ 新增维度</button></div>
+      <div class="sec-head"><h2 data-i18n="dimsTitle">维度 dimensions</h2><span class="hint" data-i18n="dimsHint">枚举白名单留空 = 开放维度</span>
+        <span style="flex:1"></span><button class="small" onclick="addCard('dimensions')" data-i18n="addDim">＋ 新增维度</button></div>
       <div class="sec-body" id="sec-dimensions"></div>
     </section>
 
     <section>
-      <div class="sec-head"><h2>时间预设 time_presets</h2><span class="hint">短语 → SQL 片段</span>
-        <span style="flex:1"></span><button class="small" onclick="addCard('time_presets')">＋ 新增预设</button></div>
+      <div class="sec-head"><h2 data-i18n="presetsTitle">时间预设 time_presets</h2><span class="hint" data-i18n="presetsHint">短语 → SQL 片段</span>
+        <span style="flex:1"></span><button class="small" onclick="addCard('time_presets')" data-i18n="addPreset">＋ 新增预设</button></div>
       <div class="sec-body" id="sec-time_presets"></div>
     </section>
   </div>
 
   <aside class="side">
     <section>
-      <div class="sec-head"><h2>实时 YAML 预览</h2><span class="pill">只读</span></div>
+      <div class="sec-head"><h2 data-i18n="previewTitle">实时 YAML 预览</h2><span class="pill" data-i18n="readonly">只读</span></div>
       <div class="sec-body">
         <textarea id="preview" readonly spellcheck="false"></textarea>
-        <div id="status">尚未校验。</div>
+        <div id="status" data-i18n="notValidated">尚未校验。</div>
       </div>
     </section>
-    <div class="note" style="padding:0 4px">
-      保存后回到 CioData，点右侧「🧩 语义层」重新加载该文件即可生效。<br>
-      本编辑器完全离线运行，不上传任何业务数据。
-    </div>
+    <div class="note" style="padding:0 4px" data-i18n="sideNote">保存后回到 CioData，点右侧「🧩 语义层」重新加载该文件即可生效。</div>
   </aside>
 </main>
 
@@ -234,8 +235,7 @@ function dumpScalarQuote(v){
   return '"'+s.replace(/\\/g,'\\\\').replace(/"/g,'\\"').replace(/\n/g,'\\n')+'"';
 }
 function dumpYAML(st){
-  const L=['# CioData 语义层定义 · 由 GUI 编辑器生成',
-           '# condition / sql 为原始 SQL 片段，请按目标数据源方言填写',''];
+  const L=[tr('yamlHeader1'), tr('yamlHeader2'), ''];
   L.push('meta:');
   for(const k of ['name','description','table','time_column'])
     L.push('  '+k+': '+dumpScalar((st.meta||{})[k]||''));
@@ -273,31 +273,110 @@ function dumpYAML(st){
   return L.join('\n').replace(/\n+$/,'\n');
 }
 
-/* ============================ 状态 ============================ */
-const SECTIONS=['metrics','dimensions','time_presets'];
-const FIELDS={
-  metrics:[
-    {k:'name',label:'显示名 *',ph:'例：活跃车辆数',req:true},
-    {k:'synonyms',label:'同义词',ph:'逗号分隔，例：活跃数,活跃量',list:true},
-    {k:'description',label:'说明',ph:'一句话说明，会进入 AI 提示词'},
-    {k:'condition',label:'业务条件（SQL 片段）*',ph:"例：status = 'UPDATING'",req:true,mono:true},
-    {k:'aggregation',label:'聚合方式',type:'select',options:['count','count_distinct','sum','avg','max','min']},
-    {k:'value_column',label:'值列',ph:'sum/avg 等非 count 聚合时必填',mono:true},
-  ],
-  dimensions:[
-    {k:'name',label:'显示名 *',ph:'例：波次',req:true},
-    {k:'column',label:'真实列名 *',ph:'例：wave',req:true,mono:true},
-    {k:'synonyms',label:'同义词',ph:'逗号分隔，例：升级波次,批次',list:true},
-    {k:'enum_values',label:'枚举白名单',ph:'逗号分隔；留空 = 开放维度',list:true},
-    {k:'value_map',label:'值映射（可选）',ph:"每行：逻辑值 => SQL片段，例 Wave1 => wave LIKE 'Wave1%'",map:true},
-  ],
-  time_presets:[
-    {k:'name',label:'显示名 *',ph:'例：最近7天',req:true},
-    {k:'synonyms',label:'同义词',ph:'逗号分隔，例：上周,过去一周',list:true},
-    {k:'sql',label:'SQL 片段 *',ph:"例：event_time >= date_sub(current_date(), 7)",req:true,mono:true},
-  ],
+/* ============================ 国际化 ============================ */
+const I18N={
+ zh:{
+  appTitle:'CioData · 语义层 YAML 编辑器', title:'语义层 YAML 编辑器', titleSub:'表单维护 · 无需手写缩进',
+  open:'📂 打开', newFile:'✨ 新建 / 加载骨架', save:'💾 保存', langBtn:'🌐 EN', del:'✕ 删除',
+  unsaved:'（未保存）', recent:'最近文件…', recentTip:'快速切换最近打开的文件',
+  metaTitle:'基本信息', metaHint:'meta · 语义层名称与目标表',
+  fName:'名称 <b>*</b>', fNamePh:'例：OTA 升级语义层', fTable:'目标表 <b>*</b>', fTablePh:'本地数据固定填 df',
+  fDesc:'描述', fDescPh:'一句话说明这个语义层管什么业务', fTime:'时间列', fTimePh:'例：event_time',
+  dialectNote:'业务条件和时间片段是 SQL 片段，要按目标数据源方言写：Databricks 用 Spark SQL，本地 Excel/CSV 用 SQLite。',
+  metricsTitle:'指标 metrics', metricsHint:'业务口径写进「业务条件」', addMetric:'＋ 新增指标',
+  dimsTitle:'维度 dimensions', dimsHint:'枚举白名单留空 = 开放维度', addDim:'＋ 新增维度',
+  presetsTitle:'时间预设 time_presets', presetsHint:'短语 → SQL 片段', addPreset:'＋ 新增预设',
+  previewTitle:'实时 YAML 预览', readonly:'只读', notValidated:'尚未校验。',
+  sideNote:'保存后回到 CioData，点右侧「🧩 语义层」重新加载该文件即可生效。<br>本编辑器完全离线运行，不上传任何业务数据。',
+  fDisplayName:'显示名 <b>*</b>', phMetricName:'例：活跃车辆数',
+  fSynonyms:'同义词', phSyn:'逗号分隔，例：活跃数,活跃量',
+  fDescription:'说明', phDesc:'一句话说明，会进入 AI 提示词',
+  fCondition:'业务条件（SQL 片段）<b>*</b>', phCond:"例：status = 'UPDATING'",
+  fAgg:'聚合方式', fValueCol:'值列', phValueCol:'sum/avg 等非 count 聚合时必填',
+  fColumn:'真实列名 <b>*</b>', phColumn:'例：wave',
+  fEnum:'枚举白名单', phEnum:'逗号分隔；留空 = 开放维度',
+  fValueMap:'值映射（可选）', phValueMap:"每行：逻辑值 => SQL片段，例 Wave1 => wave LIKE 'Wave1%'",
+  fSql:'SQL 片段 <b>*</b>', phSql:"例：event_time >= date_sub(current_date(), 7)",
+  confirmNew:'用骨架示例覆盖当前表单？未保存的修改会丢失。',
+  confirmSaveInvalid:'有 {n} 处校验问题，仍要保存吗？',
+  confirmDelete:'确定删除「{id}」吗？此操作不可撤销。',
+  dupId:'ID「{id}」已存在，请换一个',
+  loaded:'已载入：{name}（{n} 指标）', parseFail:'解析失败：{err}',
+  rootNotMap:'根节点必须是映射', sectionBadFormat:'{sec} 段格式不对',
+  newLoaded:'已加载骨架示例，按需修改即可。',
+  savedBack:'✓ 已写回原文件：{name}',
+  downloaded:'已下载 {name}（浏览器不允许直接写回原文件，请手动覆盖）。',
+  valid:'✓ 校验通过。共 {m} 个指标 / {d} 个维度 / {p} 个时间预设。',
+  invalidHead:'⚠ {n} 处需要检查（仍可导出，但主程序可能拒绝加载）：',
+  errMetaName:'meta.name 不能为空', errMetaTable:'meta.table 不能为空（本地数据填 df）',
+  errRequired:'{sec}.{id}：「{label}」必填',
+  errAgg:'{sec}.{id}：聚合方式为 {agg}，必须填值列',
+  errWrite:'{sec}.{id}：{k} 含写操作关键字，运行时会被只读校验拦截',
+  errMapFormat:'{sec}.{id}：值映射每行必须是「逻辑值 => SQL片段」',
+  errMapKey:'{sec}.{id}：值映射的「{key}」不在枚举白名单里，LLM 永远填不到它',
+  emptySection:'暂无{name}，点右上角按钮新增。',
+  yamlHeader1:'# CioData 语义层定义 · 由 GUI 编辑器生成',
+  yamlHeader2:'# condition / sql 为原始 SQL 片段，请按目标数据源方言填写',
+  noHandle:'浏览器未记住该文件，请重新选择',
+  sectionNames:{metrics:'指标',dimensions:'维度',time_presets:'时间预设'},
+ },
+ en:{
+  appTitle:'CioData · Semantic Layer YAML Editor', title:'Semantic Layer YAML Editor', titleSub:'Form-based editing · no YAML syntax needed',
+  open:'📂 Open', newFile:'✨ New / Load skeleton', save:'💾 Save', langBtn:'🌐 中文', del:'✕ Delete',
+  unsaved:'(not saved)', recent:'Recent files…', recentTip:'Quickly switch between recent YAML files',
+  metaTitle:'Basic info', metaHint:'meta · layer name and target table',
+  fName:'Name <b>*</b>', fNamePh:'e.g. OTA upgrade layer', fTable:'Target table <b>*</b>', fTablePh:'local data: df',
+  fDesc:'Description', fDescPh:'One line about the business scope', fTime:'Time column', fTimePh:'e.g. event_time',
+  dialectNote:'Business conditions and time presets are raw SQL fragments — write them in your source dialect: Spark SQL for Databricks, SQLite for local Excel/CSV.',
+  metricsTitle:'Metrics', metricsHint:'Business logic goes into "condition"', addMetric:'＋ Add metric',
+  dimsTitle:'Dimensions', dimsHint:'Empty enum whitelist = open dimension', addDim:'＋ Add dimension',
+  presetsTitle:'Time presets', presetsHint:'Phrase → SQL fragment', addPreset:'＋ Add preset',
+  previewTitle:'Live YAML preview', readonly:'read-only', notValidated:'Not validated yet.',
+  sideNote:'After saving, go back to CioData and click "🧩 Semantic Layer" to reload the file.<br>This editor is fully offline — no business data is uploaded.',
+  fDisplayName:'Display name <b>*</b>', phMetricName:'e.g. Active vehicles',
+  fSynonyms:'Synonyms', phSyn:'comma separated, e.g. active, active vehicles',
+  fDescription:'Description', phDesc:'One line shown in the AI prompt',
+  fCondition:'Business condition (SQL)<b>*</b>', phCond:"e.g. status = 'UPDATING'",
+  fAgg:'Aggregation', fValueCol:'Value column', phValueCol:'required for sum/avg and other non-count aggregations',
+  fColumn:'Real column <b>*</b>', phColumn:'e.g. wave',
+  fEnum:'Enum whitelist', phEnum:'comma separated; empty = open dimension',
+  fValueMap:'Value mapping (optional)', phValueMap:"one per line: logical value => SQL fragment, e.g. Wave1 => wave LIKE 'Wave1%'",
+  fSql:'SQL fragment <b>*</b>', phSql:"e.g. event_time >= date_sub(current_date(), 7)",
+  confirmNew:'Replace the current form with the skeleton? Unsaved changes will be lost.',
+  confirmSaveInvalid:'There are {n} validation issues. Save anyway?',
+  confirmDelete:'Delete "{id}"? This cannot be undone.',
+  dupId:'ID "{id}" already exists, please choose another',
+  loaded:'Loaded: {name} ({n} metrics)', parseFail:'Parse failed: {err}',
+  rootNotMap:'Root node must be a mapping', sectionBadFormat:'Section {sec} has an invalid format',
+  newLoaded:'Skeleton loaded. Edit it to fit your business.',
+  savedBack:'✓ Saved back to {name}',
+  downloaded:'Downloaded {name} (the browser denied direct write — replace the original file manually).',
+  valid:'✓ Valid. {m} metrics / {d} dimensions / {p} time presets.',
+  invalidHead:'⚠ {n} issues to check (export still works, but CioData may reject the file):',
+  errMetaName:'meta.name is required', errMetaTable:'meta.table is required (use df for local data)',
+  errRequired:'{sec}.{id}: "{label}" is required',
+  errAgg:'{sec}.{id}: aggregation {agg} needs a value column',
+  errWrite:'{sec}.{id}: {k} contains a write keyword; the read-only check will block it',
+  errMapFormat:'{sec}.{id}: each value-map line must be "logical value => SQL fragment"',
+  errMapKey:'{sec}.{id}: value-map key "{key}" is not in the enum whitelist — the LLM can never fill it',
+  emptySection:'No {name} yet — use the button above to add one.',
+  yamlHeader1:'# CioData semantic layer · generated by the GUI editor',
+  yamlHeader2:'# condition / sql are raw SQL fragments — write them in your source dialect',
+  noHandle:'Browser does not remember this file — please pick it again',
+  sectionNames:{metrics:'metrics',dimensions:'dimensions',time_presets:'time presets'},
+ },
 };
+let lang='zh';
+try{ lang=(localStorage.getItem('cio_yaml_lang')==='en')?'en':'zh'; }catch(e){}
+function tr(key,vars){
+  let s=(I18N[lang]&&I18N[lang][key])||(I18N.zh[key])||key;
+  if(vars) for(const k of Object.keys(vars)) s=String(s).split('{'+k+'}').join(String(vars[k]));
+  return s;
+}
+
+/* ============================ 骨架示例 ============================ */
 const SKELETON={
+ zh:{
   meta:{name:'我的业务语义层',description:'复制本文件后按实际业务修改',table:'df',time_column:'event_time'},
   metrics:{active_count:{name:'活跃数量',synonyms:['活跃数','活跃量'],description:'按条件统计的活跃记录数',condition:"status = 'ACTIVE'",aggregation:'count',value_column:''}},
   dimensions:{
@@ -309,13 +388,138 @@ const SKELETON={
     this_week:{name:'本周',synonyms:[],sql:"event_time >= date_trunc('week', current_date())"},
     all:{name:'全部时间',synonyms:['不限时间'],sql:''},
   },
+ },
+ en:{
+  meta:{name:'My semantic layer',description:'Copy and adapt to your business',table:'df',time_column:'event_time'},
+  metrics:{active_count:{name:'Active count',synonyms:['active','active vehicles'],description:'Count of active records',condition:"status = 'ACTIVE'",aggregation:'count',value_column:''}},
+  dimensions:{
+    wave:{name:'Wave',column:'wave',synonyms:['batch'],enum_values:['Wave1','Wave2','Wave3'],value_map:{Wave1:"wave LIKE 'Wave1%'"}},
+    status:{name:'Status',column:'status',synonyms:[],enum_values:[]},
+  },
+  time_presets:{
+    last_7d:{name:'Last 7 days',synonyms:['past week'],sql:"event_time >= date_sub(current_date(), 7)"},
+    this_week:{name:'This week',synonyms:[],sql:"event_time >= date_trunc('week', current_date())"},
+    all:{name:'All time',synonyms:['anytime'],sql:''},
+  },
+ },
 };
-let state=JSON.parse(JSON.stringify(SKELETON));
+function skeleton(){ return JSON.parse(JSON.stringify(SKELETON[lang])); }
+
+const SECTIONS=['metrics','dimensions','time_presets'];
+const FIELDS={
+  metrics:[
+    {k:'name',label:'fDisplayName',ph:'phMetricName',req:true},
+    {k:'synonyms',label:'fSynonyms',ph:'phSyn',list:true},
+    {k:'description',label:'fDescription',ph:'phDesc'},
+    {k:'condition',label:'fCondition',ph:'phCond',req:true,mono:true},
+    {k:'aggregation',label:'fAgg',type:'select',options:['count','count_distinct','sum','avg','max','min']},
+    {k:'value_column',label:'fValueCol',ph:'phValueCol',mono:true},
+  ],
+  dimensions:[
+    {k:'name',label:'fDisplayName',ph:'phMetricName',req:true},
+    {k:'column',label:'fColumn',ph:'phColumn',req:true,mono:true},
+    {k:'synonyms',label:'fSynonyms',ph:'phSyn',list:true},
+    {k:'enum_values',label:'fEnum',ph:'phEnum',list:true},
+    {k:'value_map',label:'fValueMap',ph:'phValueMap',map:true},
+  ],
+  time_presets:[
+    {k:'name',label:'fDisplayName',ph:'phMetricName',req:true},
+    {k:'synonyms',label:'fSynonyms',ph:'phSyn',list:true},
+    {k:'sql',label:'fSql',ph:'phSql',req:true,mono:true},
+  ],
+};
+let state=skeleton();
 let fileHandle=null, fileName='';
+
+/* ============================ 最近文件 / IndexedDB ============================ */
+let idb=null;
+function idbOpen(){
+  return new Promise(res=>{
+    if(idb) return res(idb);
+    if(!window.indexedDB) return res(null);
+    try{
+      const r=indexedDB.open('cio-yaml-editor',1);
+      r.onupgradeneeded=()=>{ r.result.createObjectStore('handles'); };
+      r.onsuccess=()=>{ idb=r.result; res(idb); };
+      r.onerror=()=>res(null);
+    }catch(e){ res(null); }
+  });
+}
+async function idbPut(name,handle){
+  const db=await idbOpen(); if(!db) return false;
+  return new Promise(res=>{
+    try{
+      const tx=db.transaction('handles','readwrite');
+      tx.objectStore('handles').put(handle,name);
+      tx.oncomplete=()=>res(true); tx.onerror=()=>res(false);
+    }catch(e){ res(false); }
+  });
+}
+async function idbGet(name){
+  const db=await idbOpen(); if(!db) return null;
+  return new Promise(res=>{
+    try{
+      const tx=db.transaction('handles','readonly');
+      const q=tx.objectStore('handles').get(name);
+      q.onsuccess=()=>res(q.result||null); q.onerror=()=>res(null);
+    }catch(e){ res(null); }
+  });
+}
+function recentList(){
+  try{ const a=JSON.parse(localStorage.getItem('cio_yaml_recent')||'[]'); return Array.isArray(a)?a:[]; }
+  catch(e){ return []; }
+}
+function rememberName(name){
+  if(!name) return;
+  const list=recentList().filter(x=>x!==name);
+  list.unshift(name);
+  localStorage.setItem('cio_yaml_recent',JSON.stringify(list.slice(0,10)));
+  renderRecent();
+}
+function renderRecent(){
+  const sel=document.getElementById('recentSelect'); if(!sel) return;
+  const list=recentList();
+  sel.innerHTML='<option value="">'+esc(tr('recent'))+'</option>'+
+    list.map(n=>'<option value="'+esc(n)+'"'+(n===fileName?' selected':'')+'>'+esc(n)+'</option>').join('');
+}
+async function useRecent(name){
+  if(!name) return;
+  const h=await idbGet(name);
+  if(h){
+    try{
+      if(h.queryPermission){
+        let p=await h.queryPermission({mode:'readwrite'});
+        if(p!=='granted') p=await h.requestPermission({mode:'readwrite'});
+        if(p!=='granted') throw new Error('permission');
+      }
+      fileHandle=h; fileName=name;
+      document.getElementById('fileName').textContent=name;
+      loadText(await (await h.getFile()).text());
+      return;
+    }catch(e){ /* 权限被拒 → 走重新选择 */ }
+  }
+  setStatus(tr('noHandle'),false);
+  openFile();
+}
 
 /* ============================ 渲染 ============================ */
 function esc(s){return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;')
   .replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
+function applyI18n(){
+  document.documentElement.lang=(lang==='zh')?'zh-CN':'en';
+  document.title=tr('appTitle');
+  document.querySelectorAll('[data-i18n]').forEach(el=>{ el.innerHTML=tr(el.dataset.i18n); });
+  document.querySelectorAll('[data-i18n-ph]').forEach(el=>{ el.placeholder=tr(el.dataset.i18nPh); });
+  document.getElementById('recentSelect').title=tr('recentTip');
+  renderRecent();
+}
+function switchLang(){
+  const before=JSON.stringify(state), oldSkel=JSON.stringify(SKELETON[lang]);
+  lang=(lang==='zh')?'en':'zh';
+  try{ localStorage.setItem('cio_yaml_lang',lang); }catch(e){}
+  if(before===oldSkel) state=skeleton();   // 未改动的骨架换成新语言版本
+  applyI18n(); renderForm(); refreshPreview();
+}
 function valueOf(v,f){
   if(f.map){
     if(v&&typeof v==='object'&&!Array.isArray(v))
@@ -327,39 +531,39 @@ function valueOf(v,f){
 }
 function fieldHTML(sec,id,f,val){
   const attr='data-sec="'+esc(sec)+'" data-id="'+esc(id)+'" data-field="'+esc(f.k)+'"';
+  const label=tr(f.label), ph=tr(f.ph);
   if(f.type==='select'){
-    return '<div class="field"><label>'+f.label+'</label><select '+attr+'>'+
+    return '<div class="field"><label>'+label+'</label><select '+attr+'>'+
       f.options.map(o=>'<option'+(o===val?' selected':'')+'>'+esc(o)+'</option>').join('')+
       '</select></div>';
   }
   if(f.map){
-    return '<div class="field" style="grid-column:1/-1"><label>'+f.label+'</label>'+
-      '<textarea '+attr+' class="mono" rows="2" placeholder="'+esc(f.ph)+'">'+esc(val)+'</textarea></div>';
+    return '<div class="field" style="grid-column:1/-1"><label>'+label+'</label>'+
+      '<textarea '+attr+' class="mono" rows="2" placeholder="'+esc(ph)+'">'+esc(val)+'</textarea></div>';
   }
   if(f.list){
-    return '<div class="field"><label>'+f.label+'</label><input '+attr+
-      ' value="'+esc(val)+'" placeholder="'+esc(f.ph)+'"></div>';
+    return '<div class="field"><label>'+label+'</label><input '+attr+
+      ' value="'+esc(val)+'" placeholder="'+esc(ph)+'"></div>';
   }
-  return '<div class="field"><label>'+f.label+'</label><input '+attr+' class="'+(f.mono?'mono':'')+
-    '" value="'+esc(val)+'" placeholder="'+esc(f.ph)+'"></div>';
+  return '<div class="field"><label>'+label+'</label><input '+attr+' class="'+(f.mono?'mono':'')+
+    '" value="'+esc(val)+'" placeholder="'+esc(ph)+'"></div>';
 }
 function cardHTML(sec,id,item){
   const fields=FIELDS[sec].map(f=>fieldHTML(sec,id,f,valueOf(item[f.k],f))).join('');
   return '<div class="card" data-sec="'+esc(sec)+'" data-id="'+esc(id)+'">'+
     '<div class="card-head"><span class="tag">ID: '+esc(id)+'</span>'+
-    '<input data-sec="'+esc(sec)+'" data-id="'+esc(id)+'" data-field="__id__" value="'+esc(id)+'" title="改 ID 后回车或点别处生效">'+
-    '<span class="sp"></span><button class="small danger" onclick="delCard(\''+sec+'\',\''+esc(id)+'\')">删除</button></div>'+
+    '<input data-sec="'+esc(sec)+'" data-id="'+esc(id)+'" data-field="__id__" value="'+esc(id)+'" title="ID">'+
+    '<span class="sp"></span><button class="small danger" onclick="delCard(\''+sec+'\',\''+esc(id)+'\')">'+esc(tr('del'))+'</button></div>'+
     '<div class="grid">'+fields+'</div></div>';
 }
 function renderForm(){
   for(const el of document.querySelectorAll('[data-meta]'))
     el.value=(state.meta||{})[el.dataset.meta]||'';
-  const names={metrics:'指标',dimensions:'维度',time_presets:'时间预设'};
   for(const sec of SECTIONS){
     const host=document.getElementById('sec-'+sec);
     const entries=Object.entries(state[sec]||{});
     host.innerHTML=entries.length?entries.map(([id,item])=>cardHTML(sec,id,item)).join(''):
-      '<div class="empty">暂无'+names[sec]+'，点右上角按钮新增。</div>';
+      '<div class="empty">'+esc(tr('emptySection',{name:tr('sectionNames')[sec]}))+'</div>';
   }
   validateAndRender();
 }
@@ -371,36 +575,39 @@ function validateAndRender(){
   for(const c of document.querySelectorAll('.card')) c.classList.remove('invalid');
   const errs=[];
   const mark=(sec,id)=>{const c=document.querySelector('.card[data-sec="'+sec+'"][data-id="'+CSS.escape(id)+'"]');if(c)c.classList.add('invalid');};
-  if(!(state.meta.name||'').trim()) errs.push('meta.name 不能为空');
-  if(!(state.meta.table||'').trim()) errs.push('meta.table 不能为空（本地数据填 df）');
+  if(!(state.meta.name||'').trim()) errs.push(tr('errMetaName'));
+  if(!(state.meta.table||'').trim()) errs.push(tr('errMetaTable'));
   for(const sec of SECTIONS){
     for(const [id,item] of Object.entries(state[sec]||{})){
       for(const f of FIELDS[sec]){
         const v=item[f.k];
         const empty=Array.isArray(v)?!v.length:!(String(v==null?'':v).trim());
-        if(f.req&&empty){errs.push(sec+'.'+id+'：「'+f.label.replace(' *','')+'」必填');mark(sec,id);}
+        if(f.req&&empty){
+          const label=tr(f.label).replace(/<[^>]*>/g,'').replace('*','').trim();
+          errs.push(tr('errRequired',{sec:sec,id:id,label:label}));mark(sec,id);
+        }
       }
       const agg=item.aggregation||'count';
       if(agg!=='count'&&agg!=='count_distinct'&&!(item.value_column||'').trim()){
-        errs.push(sec+'.'+id+'：聚合方式为 '+agg+'，必须填值列');mark(sec,id);
+        errs.push(tr('errAgg',{sec:sec,id:id,agg:agg}));mark(sec,id);
       }
       for(const k of ['condition','sql']){
         if(/\b(insert|update|delete|drop|alter|create|truncate)\b/i.test(item[k]||'')){
-          errs.push(sec+'.'+id+'：'+k+' 含写操作关键字，运行时会被只读校验拦截');mark(sec,id);
+          errs.push(tr('errWrite',{sec:sec,id:id,k:k}));mark(sec,id);
         }
       }
       const vm=item.value_map;
       if(vm&&typeof vm==='object'&&!Array.isArray(vm)){
         for(const [key,frag] of Object.entries(vm)){
           if(!String(key).trim()||!String(frag==null?'':frag).trim()){
-            errs.push(sec+'.'+id+'：值映射每行必须是「逻辑值 => SQL片段」');mark(sec,id);
+            errs.push(tr('errMapFormat',{sec:sec,id:id}));mark(sec,id);
           }
         }
         const enumVals=(item.enum_values||[]).map(String);
         if(enumVals.length){
           for(const key of Object.keys(vm)){
             if(enumVals.indexOf(key)<0){
-              errs.push(sec+'.'+id+'：值映射的「'+key+'」不在枚举白名单里，LLM 永远填不到它');mark(sec,id);
+              errs.push(tr('errMapKey',{sec:sec,id:id,key:key}));mark(sec,id);
             }
           }
         }
@@ -410,11 +617,14 @@ function validateAndRender(){
   const box=document.getElementById('status');
   if(!errs.length){
     box.className='ok';
-    box.innerHTML='✓ 校验通过。共 '+Object.keys(state.metrics).length+' 个指标 / '+
-      Object.keys(state.dimensions).length+' 个维度 / '+Object.keys(state.time_presets).length+' 个时间预设。';
+    box.textContent=tr('valid',{
+      m:Object.keys(state.metrics).length,
+      d:Object.keys(state.dimensions).length,
+      p:Object.keys(state.time_presets).length,
+    });
   }else{
     box.className='err';
-    box.innerHTML='⚠ '+errs.length+' 处需要检查（仍可导出，但主程序可能拒绝加载）：<ul><li>'+
+    box.innerHTML=esc(tr('invalidHead',{n:errs.length}))+'<ul><li>'+
       errs.map(esc).join('</li><li>')+'</li></ul>';
   }
   return {ok:!errs.length,errors:errs};
@@ -430,16 +640,15 @@ function addCard(sec){
   for(const f of FIELDS[sec]) item[f.k]=f.type==='select'?'count':(f.map?{}:(f.list?[]:''));
   state[sec][id]=item;
   renderForm();
-  setTimeout(()=>{const el=document.querySelector('.card[data-sec="'+sec+'"][data-id="'+CSS.escape(id)+'"] input');if(el)el.focus();},0);
 }
 function delCard(sec,id){
-  if(!confirm('确定删除「'+id+'」吗？此操作不可撤销。')) return;
+  if(!confirm(tr('confirmDelete',{id:id}))) return;
   delete state[sec][id]; renderForm();
 }
 function renameKey(sec,oldId,newId){
   newId=(newId||'').trim();
   if(!newId||newId===oldId){renderForm();return;}
-  if(state[sec][newId]){alert('ID「'+newId+'」已存在，请换一个');renderForm();return;}
+  if(state[sec][newId]){alert(tr('dupId',{id:newId}));renderForm();return;}
   const entry=state[sec][oldId];
   delete state[sec][oldId]; state[sec][newId]=entry;
   renderForm();
@@ -475,9 +684,9 @@ document.getElementById('form').addEventListener('change',e=>{
 function loadText(text){
   try{
     const obj=parseYAML(text);
-    if(!obj||typeof obj!=='object'||Array.isArray(obj)) throw new Error('根节点必须是映射');
+    if(!obj||typeof obj!=='object'||Array.isArray(obj)) throw new Error(tr('rootNotMap'));
     for(const sec of ['meta',...SECTIONS]){
-      if(obj[sec]!=null&&typeof obj[sec]!=='object') throw new Error(sec+' 段格式不对');
+      if(obj[sec]!=null&&typeof obj[sec]!=='object') throw new Error(tr('sectionBadFormat',{sec:sec}));
     }
     state={
       meta:Object.assign({name:'',description:'',table:'df',time_column:''},obj.meta||{}),
@@ -490,8 +699,8 @@ function loadText(text){
       }
     }
     renderForm();
-    setStatus('已载入：'+fileName+'（'+Object.keys(state.metrics).length+' 指标）',true);
-  }catch(err){ setStatus('解析失败：'+err.message,false); }
+    setStatus(tr('loaded',{name:fileName,n:Object.keys(state.metrics).length}),true);
+  }catch(err){ setStatus(tr('parseFail',{err:err.message}),false); }
 }
 function setStatus(text,ok){
   const box=document.getElementById('status');
@@ -499,17 +708,21 @@ function setStatus(text,ok){
   box.textContent=text;
 }
 document.getElementById('btnNew').onclick=()=>{
-  if(!confirm('用骨架示例覆盖当前表单？未保存的修改会丢失。')) return;
-  state=JSON.parse(JSON.stringify(SKELETON)); fileName=''; fileHandle=null;
-  document.getElementById('fileName').textContent='（未保存）';
-  renderForm(); setStatus('已加载骨架示例，按需修改即可。',true);
+  if(!confirm(tr('confirmNew'))) return;
+  state=skeleton(); fileName=''; fileHandle=null;
+  document.getElementById('fileName').textContent=tr('unsaved');
+  renderRecent(); renderForm(); setStatus(tr('newLoaded'),true);
 };
+document.getElementById('btnLang').onclick=switchLang;
+document.getElementById('recentSelect').onchange=e=>{ useRecent(e.target.value); };
+
 async function openFile(){
   if(window.showOpenFilePicker){
     try{
-      const [h]=await window.showOpenFilePicker({types:[{description:'YAML 语义层',
+      const [h]=await window.showOpenFilePicker({types:[{description:'YAML',
         accept:{'text/yaml':['.yaml','.yml'],'text/plain':['.txt']}}],multiple:false});
       fileHandle=h; fileName=h.name;
+      await idbPut(h.name,h); rememberName(h.name);
       document.getElementById('fileName').textContent=fileName;
       loadText(await (await h.getFile()).text()); return;
     }catch(e){ if(e.name==='AbortError') return; }
@@ -520,18 +733,19 @@ document.getElementById('btnOpen').onclick=openFile;
 document.getElementById('fileInput').onchange=async e=>{
   const f=e.target.files[0]; if(!f) return;
   fileHandle=null; fileName=f.name;
+  rememberName(f.name);
   document.getElementById('fileName').textContent=fileName;
   loadText(await f.text()); e.target.value='';
 };
 document.getElementById('btnSave').onclick=async()=>{
   const res=validateAndRender();
-  if(!res.ok&&!confirm('有 '+res.errors.length+' 处校验问题，仍要保存吗？')) return;
+  if(!res.ok&&!confirm(tr('confirmSaveInvalid',{n:res.errors.length}))) return;
   const text=dumpYAML(state);
   const name=fileName||'semantic_layer.yaml';
   if(fileHandle&&fileHandle.createWritable){
     try{
       const w=await fileHandle.createWritable(); await w.write(text); await w.close();
-      setStatus('✓ 已写回原文件：'+name,true); return;
+      setStatus(tr('savedBack',{name:name}),true); return;
     }catch(err){ /* 权限被拒时走下载兜底 */ }
   }
   const blob=new Blob([text],{type:'text/yaml;charset=utf-8'});
@@ -539,9 +753,10 @@ document.getElementById('btnSave').onclick=async()=>{
   a.href=URL.createObjectURL(blob); a.download=name;
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(()=>URL.revokeObjectURL(a.href),3000);
-  setStatus('已下载 '+name+'（浏览器不允许直接写回原文件，请手动覆盖）。',true);
+  setStatus(tr('downloaded',{name:name}),true);
 };
 
+applyI18n();
 renderForm();
 </script>
 </body>
