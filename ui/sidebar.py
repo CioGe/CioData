@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """
-左侧栏：数据源 / 显示字段 / AI 模型 / 提示词 四个配置区。
+左侧栏：数据源 / 显示字段 / AI 模型 三个配置区。
+业务口径已迁移到 YAML 语义层，提示词固化在 config.py。
 所有配置变更实时写入 settings.json；所有文案走 i18n。
 """
 
@@ -45,7 +46,6 @@ class Sidebar(ctk.CTkFrame):
         self._build_data_source(scroll)
         self._build_columns(scroll)
         self._build_llm(scroll)
-        self._build_prompt(scroll)
 
     # ==================== 数据源 ====================
     def _build_data_source(self, parent):
@@ -283,81 +283,6 @@ class Sidebar(ctk.CTkFrame):
             self._settings.set("ollama_model", models[0])
             self._settings.save()
 
-    # ==================== 提示词 ====================
-    def _build_prompt(self, parent):
-        card = Card(parent, title=i18n.t("sidebar.prompts"))
-        card.pack(fill="x", padx=10, pady=(8, 16))
-        cur = self._settings.get("prompt_template", config.DEFAULT_TEMPLATE)
-        if cur not in config.PROMPT_TEMPLATES:
-            cur = config.DEFAULT_TEMPLATE
-        # 内部模板键 <-> 当前语言显示名（同 backend 下拉模式，见 _backend_keys）
-        # 铁律：settings["prompt_template"] 永远存内部中文键，只有显示层走 i18n
-        self._tpl_labels = {i18n.t(v.get("name_key", k)): k
-                            for k, v in config.PROMPT_TEMPLATES.items()}
-        self.tpl_var = ctk.StringVar(
-            value=i18n.t(config.PROMPT_TEMPLATES[cur].get("name_key", cur)))
-        self.tpl_menu = ctk.CTkComboBox(
-            card.body, variable=self.tpl_var, values=list(self._tpl_labels.keys()),
-            width=200, height=28, font=self._fonts.small, dropdown_font=self._fonts.small,
-            fg_color=T.SURFACE_2, border_color=T.BORDER, button_color=T.SURFACE_2,
-            button_hover_color=T.HOVER, text_color=T.TEXT,
-            # CTkComboBox 的 command 不同步 variable，必须用传入的 value
-            command=self._on_tpl_change,
-        )
-        self.tpl_menu.pack(fill="x")
-        self.tpl_desc = ctk.CTkLabel(card.body, text=self._tpl_desc(cur),
-                                     font=self._fonts.tiny, text_color=T.TEXT_3, anchor="w",
-                                     wraplength=210, justify="left")
-        self.tpl_desc.pack(fill="x", pady=(4, 6))
-        # 描述按侧栏实际宽度换行（原先 210 写死，英文长句被裁成 "...queri"）
-        card.body.bind("<Configure>",
-                       lambda e: self.tpl_desc.configure(wraplength=max(e.width - 20, 80)))
-
-        ctk.CTkLabel(card.body, text=i18n.t("prompt.rules"), font=self._fonts.small,
-                     text_color=T.TEXT_2, anchor="w").pack(fill="x", pady=(2, 0))
-        self.rules_box = ctk.CTkTextbox(card.body, height=90, wrap="word",
-                                        font=self._fonts.small, fg_color=T.SURFACE_2,
-                                        border_width=1, border_color=T.BORDER,
-                                        corner_radius=T.RADIUS_SM, text_color=T.TEXT)
-        saved_rules = self._settings.get("custom_rules", "") or ""
-        self.rules_box.insert("1.0", saved_rules if saved_rules else i18n.t("prompt.custom_rules_placeholder"))
-        self.rules_box.pack(fill="x")
-        self.rules_box.bind("<FocusOut>", lambda _e: self._save_prompt())
-
-        self.adv_btn = SubtleButton(card.body, text=i18n.t("prompt.adv_show"),
-                                    command=self._toggle_advanced, height=24)
-        self.adv_btn.pack(fill="x", pady=(6, 0))
-        self.adv_frame = ctk.CTkFrame(card.body, fg_color="transparent")
-        self.sys_prompt_box = ctk.CTkTextbox(self.adv_frame, height=140, wrap="word",
-                                             font=self._fonts.mono_sm, fg_color=T.SURFACE_2,
-                                             border_width=1, border_color=T.BORDER,
-                                             corner_radius=T.RADIUS_SM, text_color=T.TEXT)
-        self.sys_prompt_box.pack(fill="x")
-        self.sys_prompt_box.bind("<FocusOut>", lambda _e: self._save_prompt())
-        adv_btns = ctk.CTkFrame(self.adv_frame, fg_color="transparent")
-        adv_btns.pack(fill="x", pady=(4, 0))
-        SubtleButton(adv_btns, text=i18n.t("prompt.adv_reset"),
-                     command=self._reset_sys_prompt, height=24).pack(side="left")
-        self._advanced_visible = False
-
-    def _tpl_key(self, label=None):
-        """显示名 → 内部模板键。
-
-        唯一出口：所有需要模板键的地方都走这里，避免显示名泄进 settings。
-        """
-        label = self.tpl_var.get() if label is None else label
-        return self._tpl_labels.get(label, config.DEFAULT_TEMPLATE)
-
-    def _on_tpl_change(self, label):
-        """下拉选中回调（用传入值，不依赖 variable 是否同步）。"""
-        if self.tpl_var.get() != label:
-            self.tpl_var.set(label)
-        self._save_prompt()
-
-    def _tpl_desc(self, tpl_name):
-        key = config.PROMPT_TEMPLATES.get(tpl_name, {}).get("desc_key", "")
-        return i18n.t(key) if key else ""
-
     # ==================== 数据源交互 ====================
     def _on_src_tab(self, value):
         if value == i18n.t("src.tab_file"):
@@ -559,56 +484,3 @@ class Sidebar(ctk.CTkFrame):
 
     def set_test_status(self, text, ok=True):
         self.test_status.configure(text=text, text_color=T.SUCCESS if ok else T.ERROR)
-
-    # ==================== 提示词 ====================
-    def _save_prompt(self):
-        tpl = self._tpl_key()
-        self.tpl_desc.configure(text=self._tpl_desc(tpl))
-        self._settings.set("prompt_template", tpl)
-        raw_rules = self.rules_box.get("1.0", "end-1c").rstrip("\n")
-        self._settings.set("custom_rules", self._strip_placeholder(raw_rules))
-        if self._advanced_visible:
-            self._settings.set("system_prompt", self.sys_prompt_box.get("1.0", "end-1c").rstrip("\n"))
-        self._settings.save()
-
-    def _strip_placeholder(self, text: str) -> str:
-        text = (text or "").strip()
-        ph_zh = i18n.get_in("prompt.custom_rules_placeholder", "zh")
-        ph_en = i18n.get_in("prompt.custom_rules_placeholder", "en")
-        if text == ph_zh or text == ph_en or text.startswith("（在此添加"):
-            return ""
-        return text
-
-    def get_prompt_config(self):
-        custom = self._strip_placeholder(self.rules_box.get("1.0", "end-1c"))
-        sys_prompt = ""
-        if self._advanced_visible:
-            sys_prompt = self.sys_prompt_box.get("1.0", "end-1c").strip()
-        return {
-            "template": self._tpl_key(),
-            "custom_rules": custom,
-            "system_prompt": sys_prompt,
-        }
-
-    def _toggle_advanced(self):
-        self._advanced_visible = not self._advanced_visible
-        if self._advanced_visible:
-            tpl = self._tpl_key()
-            default = config.PROMPT_TEMPLATES[tpl].get("system_prompt_en") if i18n.current() == "en" else config.PROMPT_TEMPLATES[tpl]["system_prompt"]
-            self.sys_prompt_box.delete("1.0", "end")
-            self.sys_prompt_box.insert("1.0", self._settings.get("system_prompt", "") or default)
-            self.adv_frame.pack(fill="x", pady=(4, 0))
-            self.adv_btn.configure(text=i18n.t("prompt.adv_hide"))
-        else:
-            self.adv_frame.pack_forget()
-            self.adv_btn.configure(text=i18n.t("prompt.adv_show"))
-
-    def _reset_sys_prompt(self):
-        tpl = self._tpl_key()
-        tpl_data = config.PROMPT_TEMPLATES[tpl]
-        # 英文界面下必须恢复英文默认提示词（原实现固定插中文）
-        default = (tpl_data.get("system_prompt_en", tpl_data["system_prompt"])
-                   if i18n.current() == "en" else tpl_data["system_prompt"])
-        self.sys_prompt_box.delete("1.0", "end")
-        self.sys_prompt_box.insert("1.0", default)
-        self._save_prompt()

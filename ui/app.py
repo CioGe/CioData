@@ -6,6 +6,8 @@ CioData 主窗口：标题栏 + 三区布局 + 状态栏。
 """
 
 import os
+import json
+import time
 from datetime import datetime
 import tkinter.filedialog as filedialog
 import customtkinter as ctk
@@ -21,9 +23,11 @@ from .sql_snippets import SqlSnippetsPanel
 import config
 import i18n
 import session
+import semantic_layer
 from settings import Settings
 from data_loader import load_excel, load_csv, load_from_databricks, list_excel_sheets
-from sql_engine import execute_sql, get_schema_hint, apply_column_visibility
+from sql_engine import (execute_sql, get_schema_hint,
+                        apply_column_visibility, validate_readonly_query)
 from llm_client import LLMClient, list_ollama_models
 
 _PROJECT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -73,6 +77,13 @@ class App(ctk.CTk):
         self._last_checked = None  # 最近一次字段勾选状态
         self._last_status = ""     # 状态栏最近文案
         self._chart_win = None     # 图表弹窗（单例）
+        # 语义层：YAML 定义口径 → LLM 只填槽位 → 代码确定性编译 SQL
+        self.semantic = None           # semantic_layer.SemanticLayer 实例
+        self.semantic_path = ""        # 当前 YAML 路径
+        self.semantic_name = ""        # 当前语义层显示名
+        self.run_logs = []             # Run Log：仅内存，关闭即清空
+        self._chat_tab = "chat"        # 语言重建时保留 Tab 状态
+        self._restore_semantic()
 
         # ---------- 会话恢复 ----------
         # 只保存「数据源引用 + 视图进度」，绝不序列化 DataFrame，详见 session.py
@@ -191,6 +202,11 @@ class App(ctk.CTk):
             on_adopt_run=self._adopt_sql_run,
             on_adopt_only=self._adopt_sql_only,
             on_clear=self._on_chat_clear,
+            on_load_semantic=self._on_load_semantic,
+            on_tab_changed=self._on_tab_changed,
+            runs=self.run_logs,
+            semantic_name=self.semantic_name,
+            tab=self._chat_tab,
         )
         self.chat.grid(row=1, column=0, sticky="nsew", padx=8, pady=(4, 8))
         self.chat.grid_propagate(False)
@@ -223,6 +239,7 @@ class App(ctk.CTk):
         """销毁并重建三区布局，从 App 状态完整恢复（数据/SQL/聊天/来源信息）。"""
         # 1. 快照
         sql_text = self.workspace.get_sql() if hasattr(self, "workspace") else config.DEFAULT_SQL
+        chat_tab = self.chat.get_tab() if hasattr(self, "chat") else "chat"
         # 图表弹窗是独立 Toplevel，界面重建后它的文案会全部过期，先关掉
         self._close_chart()
         # 2. 销毁
@@ -250,6 +267,10 @@ class App(ctk.CTk):
             self._show_source_chip(i18n.t("titlebar.source", name=self.source_name))
         # 5. 恢复 SQL 与状态栏
         self.workspace.set_sql(sql_text)
+        self._chat_tab = chat_tab
+        if hasattr(self, "chat"):
+            self.chat.set_tab(chat_tab)
+            self.chat.refresh_logs(self.run_logs)
         if self._last_status:
             self._set_status(self._last_status)
 
@@ -552,6 +573,55 @@ class App(ctk.CTk):
             except Exception:
                 pass
 
+    # ==================== 语义层 ====================
+    def _restore_semantic(self):
+        """启动时从 settings 恢复上次加载的 YAML；失败则静默降级为兜底。"""
+        path = str(self.settings.get("semantic_yaml_path", "") or "")
+        name = str(self.settings.get("semantic_yaml_name", "") or "")
+        if not path:
+            return
+        try:
+            self.semantic = semantic_layer.load_file(path)
+            self.semantic_path = path
+            self.semantic_name = (name or
+                                  str(self.semantic.meta.get("name", "")) or
+                                  os.path.basename(path))
+        except Exception:
+            self.semantic = None
+            self.semantic_path = ""
+            self.semantic_name = ""
+
+    def _on_load_semantic(self):
+        path = filedialog.askopenfilename(
+            title=i18n.t("dialog.pick_title"),
+            filetypes=[("YAML / YML", "*.yaml *.yml"), ("All files", "*.*")],
+        )
+        if not path:
+            return
+        try:
+            sl = semantic_layer.load_file(path)
+        except semantic_layer.SemanticError as e:
+            msg = i18n.t("semantic.err_parse", err=str(e))
+            self.chat.add_error(msg)
+            self._set_status(msg)
+            return
+        self.semantic = sl
+        self.semantic_path = path
+        self.semantic_name = (str(sl.meta.get("name", "")) or
+                              os.path.basename(path))
+        self.settings.set_many({
+            "semantic_yaml_path": self.semantic_path,
+            "semantic_yaml_name": self.semantic_name,
+        })
+        self.settings.save()
+        if hasattr(self, "chat"):
+            self.chat.set_semantic_name(self.semantic_name)
+        self._set_status(i18n.t("semantic.toast_loaded",
+                                name=self.semantic_name))
+
+    def _on_tab_changed(self, tab):
+        self._chat_tab = tab
+
     # ==================== AI 对话 ====================
     def _build_llm_client(self):
         cfg = self.sidebar.get_llm_config()
@@ -639,42 +709,133 @@ class App(ctk.CTk):
         self.chat.set_thinking(True)
         self._set_task(i18n.t("task.ai"))
 
-        # 主线程快照所有 UI 状态（Tk 控件非线程安全，工作线程禁止访问）
         try:
             llm = self._build_llm_client()
-            prompt_cfg = self.sidebar.get_prompt_config()
         except TaskFailed as e:
             self.chat.set_thinking(False)
             self._set_task("")
             self.chat.add_error(str(e))
             return
         history_snapshot = list(self.chat_history[:-1])
+        sem = self.semantic                    # 只读快照，工作线程不碰 Tk
+        is_en = i18n.current() == "en"
+        try:
+            schema_hint = get_schema_hint(self.loaded_df)
+        except Exception:
+            schema_hint = ""
 
         def work():
-            tpl = prompt_cfg["template"]
-            tpl_data = config.PROMPT_TEMPLATES[tpl]
-            if prompt_cfg["system_prompt"]:
-                sys_p = prompt_cfg["system_prompt"]
-            elif i18n.current() == "en":
-                sys_p = tpl_data.get("system_prompt_en", tpl_data["system_prompt"])
-            else:
-                sys_p = tpl_data["system_prompt"]
-            custom = prompt_cfg["custom_rules"]
-            header = i18n.t("prompt.custom_rules_header")
-            custom_block = f"{header}\n{custom}\n" if custom else ""
-            full_sys = sys_p.replace("{custom_rules}", custom_block).replace(
-                "{schema}", get_schema_hint(self.loaded_df))
-            return llm.nl2sql(text, full_sys, "", history_snapshot)
+            steps = []
+            run = {
+                "question": text,
+                "time": datetime.now().strftime("%H:%M:%S"),
+                "mode": "fallback",
+                "steps": steps,
+            }
 
-        def on_success(sql):
+            def add(title, status, t0, inp, out):
+                steps.append({
+                    "title": title,
+                    "status": status,
+                    "ms": int((time.perf_counter() - t0) * 1000),
+                    "input": str(inp),
+                    "output": str(out),
+                })
+
+            parsed = None
+            fail_reason = ""
+            if sem is not None:
+                t0 = time.perf_counter()
+                add(i18n.t("log.step.0"), "ok", t0, sem.path, sem.summary())
+
+                opts = sem.build_prompt_options()
+                # 注意：提示词内含 JSON 示例的裸花括号，只能用 replace，不能 format
+                tpl = config.INTENT_PROMPT_EN if is_en else config.INTENT_PROMPT_ZH
+                sys_prompt = tpl.replace("{options}", opts)
+                t0 = time.perf_counter()
+                add(i18n.t("log.step.1"), "ok", t0,
+                    text + "\n\n[YAML 可选项]\n" + opts, sys_prompt)
+
+                for attempt in (1, 2):
+                    t0 = time.perf_counter()
+                    try:
+                        raw = llm.ask_json(text, sys_prompt, history_snapshot)
+                        add(i18n.t("log.step.2") + " #%d" % attempt,
+                            "ok", t0, sys_prompt, raw)
+                    except Exception as e:
+                        add(i18n.t("log.step.2") + " #%d" % attempt,
+                            "fail", t0, sys_prompt, str(e))
+                        fail_reason = str(e)
+                        break
+
+                    t0 = time.perf_counter()
+                    ok, result = sem.validate(raw)
+                    add(i18n.t("log.step.3") + " #%d" % attempt,
+                        "ok" if ok else "fail", t0, raw,
+                        json.dumps(result, ensure_ascii=False) if ok else str(result))
+                    if ok:
+                        parsed = result
+                        break
+                    fail_reason = str(result)
+                    if attempt == 1:
+                        sys_prompt = (sys_prompt +
+                                      "\n\n[上次输出不合法，请修正]\n" + str(result))
+
+                if parsed is not None:
+                    intent_json = json.dumps(parsed, ensure_ascii=False)
+                    t0 = time.perf_counter()
+                    try:
+                        sql = sem.compile(parsed)
+                        add(i18n.t("log.step.4"), "ok", t0, intent_json, sql)
+                    except Exception as e:
+                        add(i18n.t("log.step.4"), "fail", t0, intent_json, str(e))
+                        fail_reason = str(e)
+                        sql = ""
+                    if sql:
+                        t0 = time.perf_counter()
+                        ok2, err2 = validate_readonly_query(sql)
+                        add(i18n.t("log.step.5"), "ok" if ok2 else "fail",
+                            t0, sql, "PASS" if ok2 else str(err2))
+                        if ok2:
+                            run["mode"] = "compiled"
+                            echo = i18n.t("chat.echo",
+                                          text=sem.echo_line(parsed))
+                            return ("compiled", sql, "", echo, run)
+                        fail_reason = str(err2)
+            else:
+                fail_reason = i18n.t("chat.semantic_none")
+
+            # ---------- 兜底链路 ----------
+            tpl = (config.FALLBACK_SQL_PROMPT_EN if is_en
+                   else config.FALLBACK_SQL_PROMPT_ZH)
+            fb_sys = tpl.replace("{schema}", schema_hint)
+            t0 = time.perf_counter()
+            try:
+                raw_fb = llm.nl2sql(text, fb_sys, "", history_snapshot)
+                add(i18n.t("log.step.fallback"), "ok", t0,
+                    i18n.t("chat.fallback_tag") + " · " + fail_reason +
+                    "\n\n[兜底提示词]\n" + fb_sys, raw_fb)
+            except Exception as e:
+                add(i18n.t("log.step.fallback"), "fail", t0, fb_sys, str(e))
+                return ("error", str(e), "", "", run)
+            if raw_fb.startswith("❌"):
+                return ("error", raw_fb, "", "", run)
+            return ("fallback", raw_fb, i18n.t("chat.fallback_tag"), "", run)
+
+        def on_success(packed):
+            kind, sql, tag, echo, run = packed
             self.chat.set_thinking(False)
             self._set_task("")
-            if sql.startswith("❌"):
+            if kind == "error":
                 self.chat.add_error(sql)
                 self._set_status(i18n.t("status.ai_fail"))
                 return
-            self.chat.add_sql(sql)
-            self.chat_history.append({"role": "assistant", "content": f"已生成SQL:\n{sql}"})
+            self.chat.add_sql(sql, tag=tag, echo=echo)
+            self.chat_history.append({
+                "role": "assistant", "content": "已生成SQL:\n" + sql,
+            })
+            self.run_logs.append(run)
+            self.chat.refresh_logs(self.run_logs)
             self._set_status(i18n.t("status.ai_sql_ready"))
 
         def on_error(err):
@@ -682,7 +843,8 @@ class App(ctk.CTk):
             self._set_task("")
             self.chat.add_error(err)
 
-        self.tasks.run(i18n.t("task.ai"), work, on_success=on_success, on_error=on_error)
+        self.tasks.run(i18n.t("task.ai"), work,
+                       on_success=on_success, on_error=on_error)
 
     def _adopt_sql_run(self, sql):
         self.workspace.set_sql(sql)
@@ -694,7 +856,9 @@ class App(ctk.CTk):
 
     def _on_chat_clear(self):
         self.chat_history = []
+        self.run_logs.clear()
         self.chat.reset()
+        self.chat.refresh_logs([])
         self._set_status(i18n.t("status.chat_cleared"))
 
     # ==================== 主题 ====================

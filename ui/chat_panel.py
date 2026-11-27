@@ -1,23 +1,28 @@
 # -*- coding: utf-8 -*-
 """
-AI 对话面板：聊天气泡 + SQL 代码块 + 「采用」按钮 + 输入框。
-消息流同时记入 log 列表（App 持有），界面重建（如语言切换）后按 log 重放。
+AI 面板：顶部「对话 / 日志」Tab + 语义层入口 + 聊天气泡 + SQL 代码块。
+
   user 气泡（右侧，主色浅底）
   assistant 文本气泡（左侧）
   assistant SQL 气泡（左侧，等宽代码块 + 采用并执行/仅采用 按钮）
   错误提示（左侧，红色浅底）
+
+消息流同时记入 log 列表（App 持有），界面重建（如语言切换）后按 log 重放。
+日志表项统一为三元组 (kind, payload, tag)：旧二元组自动兼容。
 """
 
 import customtkinter as ctk
 
 from . import theme as T
 from .widgets import FontsHolder, PrimaryButton, SubtleButton, HLine
+from .run_log_view import RunLogView
 import i18n
 
 
 class ChatPanel(ctk.CTkFrame):
     def __init__(self, master, on_send=None, on_adopt_run=None, on_adopt_only=None,
-                 on_clear=None, log=None, **kw):
+                 on_clear=None, on_load_semantic=None, on_tab_changed=None,
+                 log=None, runs=None, semantic_name="", tab=None, **kw):
         super().__init__(master, fg_color=T.SURFACE, border_width=1,
                          border_color=T.BORDER, corner_radius=T.RADIUS, **kw)
         self._fonts = FontsHolder.get()
@@ -25,12 +30,15 @@ class ChatPanel(ctk.CTkFrame):
         self._on_adopt_run = on_adopt_run
         self._on_adopt_only = on_adopt_only
         self._on_clear = on_clear
+        self._on_load_semantic = on_load_semantic
+        self._on_tab_changed = on_tab_changed
         self._thinking = False
         self._log = log if log is not None else []
+        self.current_tab = self._tab_value(tab or "chat")
 
         # ---------- 头部 ----------
         header = ctk.CTkFrame(self, fg_color="transparent")
-        header.pack(fill="x", padx=14, pady=(12, 6))
+        header.pack(fill="x", padx=14, pady=(12, 2))
         ctk.CTkLabel(header, text=i18n.t("chat.title"), font=self._fonts.section,
                      text_color=T.TEXT, anchor="w").pack(side="left")
         self.status_label = ctk.CTkLabel(header, text="", font=self._fonts.tiny,
@@ -39,13 +47,45 @@ class ChatPanel(ctk.CTkFrame):
         SubtleButton(header, text=i18n.t("chat.clear"), command=self._clear, width=44,
                      height=24).pack(side="right")
 
-        # ---------- 消息流 ----------
+        # ---------- 语义层入口 ----------
+        sem_row = ctk.CTkFrame(self, fg_color="transparent")
+        sem_row.pack(fill="x", padx=14, pady=(2, 4))
+        SubtleButton(sem_row, text=i18n.t("chat.semantic_load"),
+                     command=self._load_semantic, width=76, height=23).pack(side="left")
+        self.semantic_label = ctk.CTkLabel(
+            sem_row, text=semantic_name or i18n.t("chat.semantic_none"),
+            font=self._fonts.tiny, text_color=T.TEXT_2, anchor="w",
+            justify="left", wraplength=180,
+        )
+        self.semantic_label.pack(side="left", padx=(6, 0))
+
+        # ---------- Tab ----------
+        self.tab_bar = ctk.CTkSegmentedButton(
+            self, values=[i18n.t("log.tab.chat"), i18n.t("log.tab.run")],
+            command=self._on_tab, height=26,
+            fg_color=T.SURFACE_2, selected_color=T.ACCENT,
+            selected_hover_color=T.ACCENT_HOVER, text_color=T.TEXT_2,
+            font=self._fonts.small,
+        )
+        self.tab_bar.pack(fill="x", padx=14, pady=(2, 6))
+
+        # ---------- 两个内容层叠放 ----------
+        panes = ctk.CTkFrame(self, fg_color="transparent")
+        panes.pack(fill="both", expand=True)
+        panes.grid_rowconfigure(0, weight=1)
+        panes.grid_columnconfigure(0, weight=1)
+
+        self.chat_area = ctk.CTkFrame(panes, fg_color="transparent")
+        self.chat_area.grid(row=0, column=0, sticky="nsew")
         self.messages = ctk.CTkScrollableFrame(
-            self, fg_color="transparent", corner_radius=0,
+            self.chat_area, fg_color="transparent", corner_radius=0,
             scrollbar_button_color=T.BORDER_STRONG,
         )
-        self.messages.pack(fill="both", expand=True, padx=6, pady=(0, 4))
-        self.render_log()
+        self.messages.pack(fill="both", expand=True, padx=6)
+
+        self.log_view = RunLogView(panes)
+        self.log_view.grid(row=0, column=0, sticky="nsew")
+        self._apply_tab()
 
         # ---------- 输入区 ----------
         HLine(self).pack(fill="x", padx=14)
@@ -67,14 +107,42 @@ class ChatPanel(ctk.CTkFrame):
                                       command=self._send, width=72, height=28)
         self.send_btn.pack(side="right")
 
+        self.render_log()
+
     # ---------- 内部 ----------
+    def _tab_value(self, value):
+        if value in ("run", i18n.t("log.tab.run")):
+            return "run"
+        return "chat"
+
+    def _on_tab(self, value):
+        self.current_tab = self._tab_value(value)
+        self._apply_tab()
+        if self._on_tab_changed:
+            self._on_tab_changed(self.current_tab)
+
+    def _apply_tab(self):
+        try:
+            if self.current_tab == "run":
+                self.log_view.tkraise()
+            else:
+                self.chat_area.tkraise()
+        except Exception:
+            pass
+
+    def _load_semantic(self):
+        if self._on_load_semantic:
+            self._on_load_semantic()
+
     def render_log(self):
         """按日志重放全部消息（界面重建后调用）。"""
         self.clear()
         if not self._log:
             self._placeholder()
             return
-        for kind, payload in self._log:
+        for item in self._log:
+            kind, payload = item[0], item[1]
+            tag = item[2] if len(item) > 2 else ""
             if kind == "user":
                 self._draw_user(payload)
             elif kind == "text":
@@ -82,7 +150,7 @@ class ChatPanel(ctk.CTkFrame):
             elif kind == "error":
                 self._draw_error(payload)
             elif kind == "sql":
-                self._draw_sql(payload)
+                self._draw_sql(payload, tag)
 
     def _placeholder(self):
         lbl = ctk.CTkLabel(
@@ -153,10 +221,15 @@ class ChatPanel(ctk.CTkFrame):
         bubble.pack(anchor="w", padx=8, pady=4)
         self._scroll_bottom()
 
-    def _draw_sql(self, sql):
+    def _draw_sql(self, sql, tag=""):
         self._clear_placeholder_if_needed()
         wrap = ctk.CTkFrame(self.messages, fg_color="transparent")
         wrap.pack(anchor="w", padx=4, pady=4, fill="x")
+        if tag:
+            ctk.CTkLabel(
+                wrap, text=tag, font=self._fonts.tiny, text_color=T.WARNING,
+                fg_color=T.WARNING_SOFT, corner_radius=4, anchor="w",
+            ).pack(fill="x", padx=4, pady=(0, 3))
         code = ctk.CTkTextbox(
             wrap, height=90, wrap="word", font=self._fonts.mono_sm,
             fg_color=T.CODE_BG, text_color=T.CODE_TEXT,
@@ -190,13 +263,35 @@ class ChatPanel(ctk.CTkFrame):
             w.destroy()
 
     def reset(self):
-        """清空并恢复占位提示。"""
+        """清空对话并恢复占位提示（日志由 App 同步清空）。"""
         self._log.clear()
         self.clear()
         self._placeholder()
 
     def set_status(self, text: str):
         self.status_label.configure(text=text)
+
+    def set_semantic_name(self, text: str):
+        self.semantic_label.configure(
+            text=text or i18n.t("chat.semantic_none"))
+
+    def get_tab(self):
+        return self.current_tab
+
+    def set_tab(self, tab):
+        """语言重建后恢复 Tab；CTkSegmentedButton.set 会触发 command。"""
+        self.current_tab = self._tab_value(tab)
+        value = (i18n.t("log.tab.run") if self.current_tab == "run"
+                 else i18n.t("log.tab.chat"))
+        try:
+            self.tab_bar.set(value)
+        except Exception:
+            pass
+        self._apply_tab()
+
+    def refresh_logs(self, runs):
+        """刷新日志视图（runs 为 App 内存中的 Run 列表）。"""
+        self.log_view.render(runs)
 
     def set_thinking(self, thinking: bool):
         self._thinking = thinking
@@ -209,20 +304,25 @@ class ChatPanel(ctk.CTkFrame):
             self.input.focus()
 
     def add_user(self, text: str):
-        self._log.append(("user", text))
+        self._log.append(("user", text, ""))
         self._draw_user(text)
 
     def add_text(self, text: str):
-        self._log.append(("text", text))
+        self._log.append(("text", text, ""))
         self._draw_text(text)
 
     def add_error(self, text: str):
-        self._log.append(("error", text))
+        self._log.append(("error", text, ""))
         self._draw_error(text)
 
-    def add_sql(self, sql: str):
-        self._log.append(("sql", sql))
-        self._draw_sql(sql)
+    def add_sql(self, sql: str, tag: str = "", echo: str = ""):
+        """SQL 气泡；tag=兜底标注，echo=命中口径回显（单独一行显示在气泡上方）。"""
+        self._clear_placeholder_if_needed()
+        if echo:
+            self._log.append(("text", echo, ""))
+            self._draw_text(echo)
+        self._log.append(("sql", sql, tag))
+        self._draw_sql(sql, tag)
 
     def apply_theme(self):
         pass  # 颜色均为主题令牌，随 appearance mode 自动切换

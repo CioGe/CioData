@@ -85,6 +85,79 @@ class LLMClient:
             return self._call_dify(user_message, system_prompt, schema_hint, history or [])
         return self._call_openai_compatible(user_message, system_prompt, schema_hint, history or [])
 
+    def ask_json(
+        self,
+        user_message: str,
+        system_prompt: str,
+        history: Optional[list] = None,
+    ) -> str:
+        """意图识别：返回模型原始文本，只去 <think> 块，不做 SQL 提取清洗。
+
+        与 nl2sql 共用后端请求构造和错误处理；JSON 的提取/解析交给
+        semantic_layer.validate()，那里能把错误回喂给模型重试。
+        """
+        if self.backend == "dify":
+            return self._ask_json_dify(user_message, system_prompt, history or [])
+        return self._ask_json_openai_compatible(user_message, system_prompt, history or [])
+
+    @staticmethod
+    def _strip_think(text: str) -> str:
+        return re.sub(r"<think>.*?</think>", "", text or "",
+                      flags=re.DOTALL | re.IGNORECASE).strip()
+
+    def _ask_json_openai_compatible(
+        self, user_message: str, system_prompt: str, history: list
+    ) -> str:
+        url = f"{self.base_url}/chat/completions"
+        headers = {"Content-Type": "application/json"}
+        if self.api_key:
+            headers["Authorization"] = f"Bearer {self.api_key}"
+        messages = [{"role": "system", "content": system_prompt}]
+        for msg in history[-10:]:
+            messages.append(msg)
+        messages.append({"role": "user", "content": user_message})
+        payload = {
+            "model": self.model,
+            "messages": messages,
+            "temperature": self.temperature,
+            "response_format": {"type": "json_object"},
+            "stream": False,
+        }
+        try:
+            resp = requests.post(url, headers=headers, json=payload, timeout=self.timeout)
+            if resp.status_code != 200:
+                return f"❌ API错误 {resp.status_code}: {resp.text[:300]}"
+            data = resp.json()
+            return self._strip_think(data["choices"][0]["message"]["content"])
+        except requests.exceptions.Timeout:
+            return "❌ 请求超时，请检查网络或模型地址"
+        except requests.exceptions.ConnectionError:
+            return f"❌ 连接失败，请检查 Base URL 是否正确：{self.base_url}"
+        except Exception as e:
+            return f"❌ 调用失败: {e}"
+
+    def _ask_json_dify(self, user_message: str, system_prompt: str, history: list) -> str:
+        url = f"{self.dify_api_url}/chat-messages"
+        headers = {"Content-Type": "application/json", "Authorization": f"Bearer {self.api_key}"}
+        full_query = (
+            f"[系统提示词]\n{system_prompt}\n\n[用户需求]\n{user_message}"
+        )
+        payload = {
+            "inputs": {}, "query": full_query, "response_mode": "blocking",
+            "conversation_id": "", "user": "data-analyzer-user",
+        }
+        try:
+            resp = requests.post(url, headers=headers, json=payload, timeout=self.timeout)
+            if resp.status_code != 200:
+                return f"❌ Dify API错误 {resp.status_code}: {resp.text[:300]}"
+            return self._strip_think(resp.json().get("answer", ""))
+        except requests.exceptions.Timeout:
+            return "❌ Dify请求超时"
+        except requests.exceptions.ConnectionError:
+            return f"❌ Dify连接失败，请检查URL：{self.dify_api_url}"
+        except Exception as e:
+            return f"❌ Dify调用失败: {e}"
+
     def test_connection(self) -> str:
         """测试LLM配置是否可用，返回 "" 表示成功，否则返回错误信息。"""
         try:

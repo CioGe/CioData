@@ -10,9 +10,6 @@
   "ollama_model": "modelscope.cn/Qwen/Qwen2.5-3B-Instruct-GGUF:latest",
   "dify_api_url": "https://api.dify.ai/v1",
   "dify_api_key": "",
-  "prompt_template": "通用数据分析",
-  "custom_rules": "",
-  "system_prompt": "",
   "row_limit": 100000,
   "page_size": 100,
   "db_host": "",
@@ -25,5 +22,7 @@
   "sql_snippets": [],
   "chart_prefs": {},
   "restore_session": true,
-  "session": {}
+  "session": {},
+  "semantic_yaml_path": "",
+  "semantic_yaml_name": ""
 }

@@ -32,10 +32,9 @@ _DEFAULTS = {
     # Dify
     "dify_api_url": "https://api.dify.ai/v1",
     "dify_api_key": "",
-    # 提示词
-    "prompt_template": config.DEFAULT_TEMPLATE,
-    "custom_rules": "",
-    "system_prompt": "",          # 空=使用模板默认
+    # 语义层：上次加载的 YAML 路径与显示名（提示词已固化到 config.py）
+    "semantic_yaml_path": "",
+    "semantic_yaml_name": "",
     # 加载/分页
     "row_limit": config.DEFAULT_ROW_LIMIT,
     "page_size": config.DEFAULT_PAGE_SIZE,

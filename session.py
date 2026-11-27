@@ -20,7 +20,7 @@
     "visible_columns": [...],
     "page": 1,
     "page_size": 100,
-    "chat_log": [["user", "..."], ["sql", "SELECT ..."]],
+    "chat_log": [["user", "..."], ["sql", "SELECT ...", ""]],
     "chat_history": [{"role": "user", "content": "..."}]
   }
 """
@@ -39,18 +39,23 @@ CHAT_KINDS = ("user", "text", "error", "sql")
 MAX_CHAT_ITEMS = 200
 MAX_HISTORY_ITEMS = 100
 MAX_CHAT_TEXT = 20000
+MAX_TAG_TEXT = 200
 
 
 def _chat_items(raw):
-    """聊天渲染日志：只允许 [(kind, str)]，其他一律丢掉。"""
+    """聊天渲染日志：[(kind, str)] 或 [(kind, str, tag)]。
+
+    旧二元组自动升级为三元组（tag=""），保证语言切换重放时不丢兜底标注。
+    """
     if not isinstance(raw, list):
         return []
     out = []
     for it in raw[:MAX_CHAT_ITEMS]:
-        if isinstance(it, (list, tuple)) and len(it) == 2:
-            kind, text = it
+        if isinstance(it, (list, tuple)) and len(it) in (2, 3):
+            kind, text = it[0], it[1]
             if kind in CHAT_KINDS and isinstance(text, str):
-                out.append([kind, text[:MAX_CHAT_TEXT]])
+                tag = it[2] if len(it) == 3 and isinstance(it[2], str) else ""
+                out.append([kind, text[:MAX_CHAT_TEXT], tag[:MAX_TAG_TEXT]])
     return out
 
 

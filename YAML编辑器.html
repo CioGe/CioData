@@ -1,0 +1,498 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CioData · 语义层 YAML 编辑器</title>
+<style>
+  :root{
+    --bg:#14141a; --surface:#1e1e26; --surface2:#25252f; --border:#34343f;
+    --text:#ececf3; --text2:#a6a6b4; --text3:#77778a;
+    --accent:#7c7ff5; --accent-hover:#9497ff; --accent-soft:#26263c;
+    --ok:#4ade80; --warn:#fbbf24; --err:#f87171;
+    --mono:Consolas,"Cascadia Mono","JetBrains Mono",Menlo,monospace;
+    --ui:"Microsoft YaHei UI","Microsoft YaHei","PingFang SC","Segoe UI",sans-serif;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);font:13px/1.55 var(--ui)}
+  header{position:sticky;top:0;z-index:10;background:rgba(20,20,26,.96);backdrop-filter:blur(8px);
+    border-bottom:1px solid var(--border);padding:14px 22px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+  h1{font-size:15px;margin:0 14px 0 0;font-weight:600;letter-spacing:.2px}
+  h1 small{color:var(--text3);font-weight:400;margin-left:8px;font-size:11px}
+  button{font:inherit;border:1px solid var(--border);background:var(--surface2);color:var(--text);
+    border-radius:7px;padding:7px 13px;cursor:pointer;transition:.15s}
+  button:hover{background:var(--border)}
+  button.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
+  button.primary:hover{background:var(--accent-hover)}
+  button.danger{color:var(--err)}
+  button.small{padding:3px 9px;font-size:11px}
+  #fileName{color:var(--text3);font-size:11px;margin-left:auto;font-family:var(--mono)}
+  main{max-width:1100px;margin:0 auto;padding:22px 22px 60px;display:grid;grid-template-columns:1fr 400px;gap:20px}
+  @media(max-width:900px){main{grid-template-columns:1fr}}
+  section{background:var(--surface);border:1px solid var(--border);border-radius:10px;margin-bottom:16px;overflow:hidden}
+  .sec-head{padding:11px 15px;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:10px;
+    background:var(--surface2)}
+  .sec-head h2{font-size:13px;margin:0;font-weight:600}
+  .sec-head .hint{color:var(--text3);font-size:11px}
+  .sec-body{padding:14px 15px}
+  .grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:11px 13px}
+  .field label{display:block;color:var(--text2);font-size:11px;margin-bottom:4px}
+  .field label b{color:var(--err);font-weight:400}
+  input,textarea,select{width:100%;background:var(--surface2);border:1px solid var(--border);
+    color:var(--text);border-radius:6px;padding:7px 9px;font:inherit;outline:none}
+  input:focus,textarea:focus,select:focus{border-color:var(--accent)}
+  input.mono,textarea.mono{font-family:var(--mono);font-size:12px}
+  textarea{resize:vertical;min-height:52px}
+  .card{background:var(--surface2);border:1px solid var(--border);border-radius:8px;padding:12px;margin-bottom:11px}
+  .card.invalid{border-color:var(--err);box-shadow:0 0 0 1px rgba(248,113,113,.25)}
+  .card-head{display:flex;align-items:center;gap:8px;margin-bottom:11px;flex-wrap:wrap}
+  .card-head .tag{font:11px var(--mono);color:var(--accent);background:var(--accent-soft);
+    padding:2px 7px;border-radius:4px}
+  .card-head input{width:150px;font-family:var(--mono);font-size:11px;background:var(--bg)}
+  .card-head .sp{flex:1}
+  .note{color:var(--text3);font-size:11px;margin-top:9px;line-height:1.7}
+  .side{position:sticky;top:76px;align-self:start}
+  #preview{width:100%;height:440px;font-family:var(--mono);font-size:11.5px;line-height:1.5;
+    background:var(--bg);white-space:pre;overflow:auto}
+  #status{margin-top:11px;padding:9px 11px;border-radius:7px;font-size:11.5px;
+    background:var(--surface2);border:1px solid var(--border);color:var(--text2)}
+  #status.ok{border-color:rgba(74,222,128,.4);color:var(--ok)}
+  #status.err{border-color:rgba(248,113,113,.4);color:var(--err)}
+  #status ul{margin:6px 0 0;padding-left:18px;max-height:150px;overflow:auto}
+  .pill{display:inline-block;font-size:10px;color:var(--text3);border:1px solid var(--border);
+    border-radius:10px;padding:1px 7px;margin-left:6px}
+  .empty{color:var(--text3);font-size:12px;padding:8px 0}
+  input[type=file]{display:none}
+</style>
+</head>
+<body>
+<header>
+  <h1>语义层 YAML 编辑器 <small>表单维护 · 无需手写缩进</small></h1>
+  <button id="btnOpen">📂 打开</button>
+  <button id="btnNew">✨ 新建 / 加载骨架</button>
+  <button id="btnSave" class="primary">💾 保存</button>
+  <span id="fileName">（未保存）</span>
+  <input type="file" id="fileInput" accept=".yaml,.yml,.txt">
+</header>
+
+<main>
+  <div id="form">
+    <section>
+      <div class="sec-head"><h2>基本信息</h2><span class="hint">meta · 语义层名称与目标表</span></div>
+      <div class="sec-body">
+        <div class="grid">
+          <div class="field"><label>名称 <b>*</b></label><input data-meta="name" placeholder="例：OTA 升级语义层"></div>
+          <div class="field"><label>目标表 <b>*</b></label><input data-meta="table" class="mono" placeholder="本地数据固定填 df"></div>
+          <div class="field"><label>描述</label><input data-meta="description" placeholder="一句话说明这个语义层管什么业务"></div>
+          <div class="field"><label>时间列</label><input data-meta="time_column" class="mono" placeholder="例：event_time"></div>
+        </div>
+        <div class="note">业务条件和时间片段是 SQL 片段，要按目标数据源方言写：Databricks 用 Spark SQL（<code>date_sub(current_date(), 7)</code>），本地 Excel/CSV 用 SQLite（<code>date('now','-7 day')</code>）。</div>
+      </div>
+    </section>
+
+    <section>
+      <div class="sec-head"><h2>指标 metrics</h2><span class="hint">业务口径写进「业务条件」</span>
+        <span class="sp" style="flex:1"></span><button class="small" onclick="addCard('metrics')">＋ 新增指标</button></div>
+      <div class="sec-body" id="sec-metrics"></div>
+    </section>
+
+    <section>
+      <div class="sec-head"><h2>维度 dimensions</h2><span class="hint">枚举白名单留空 = 开放维度</span>
+        <span style="flex:1"></span><button class="small" onclick="addCard('dimensions')">＋ 新增维度</button></div>
+      <div class="sec-body" id="sec-dimensions"></div>
+    </section>
+
+    <section>
+      <div class="sec-head"><h2>时间预设 time_presets</h2><span class="hint">短语 → SQL 片段</span>
+        <span style="flex:1"></span><button class="small" onclick="addCard('time_presets')">＋ 新增预设</button></div>
+      <div class="sec-body" id="sec-time_presets"></div>
+    </section>
+  </div>
+
+  <aside class="side">
+    <section>
+      <div class="sec-head"><h2>实时 YAML 预览</h2><span class="pill">只读</span></div>
+      <div class="sec-body">
+        <textarea id="preview" readonly spellcheck="false"></textarea>
+        <div id="status">尚未校验。</div>
+      </div>
+    </section>
+    <div class="note" style="padding:0 4px">
+      保存后回到 CioData，点右侧「🧩 语义层」重新加载该文件即可生效。<br>
+      本编辑器完全离线运行，不上传任何业务数据。
+    </div>
+  </aside>
+</main>
+
+<script>
+/* ============================================================
+ * 离线 YAML 子集实现（内嵌，无 CDN / 无网络 / 无 Python）
+ * 支持：注释、缩进映射/列表、引号标量、空列表/空映射、中文
+ * 覆盖 semantic_layer.example.yaml 与本编辑器生成的全部结构。
+ * ============================================================ */
+function stripComment(line){
+  let quote='';
+  for(let i=0;i<line.length;i++){
+    const c=line[i];
+    if(quote==="'"){ if(c==="'" && line[i+1]==="'"){i++;} else if(c==="'" ){quote='';} continue; }
+    if(quote==='"'){ if(c==='\\'){i++;} else if(c==='"'){quote='';} continue; }
+    if(c==="'"||c==='"'){quote=c;continue;}
+    if(c==='#' && (i===0 || /\s/.test(line[i-1]))) return line.slice(0,i);
+  }
+  return line;
+}
+function parseScalar(raw){
+  let s=(raw||'').trim();
+  if(s==='null'||s==='~') return '';
+  if(s==='[]') return [];
+  if(s==='{}') return {};
+  if(s==='true'||s==='True') return 'true';
+  if(s==='false'||s==='False') return 'false';
+  if(s.length>=2 && s[0]==='"' && s[s.length-1]==='"'){
+    return s.slice(1,-1).replace(/\\n/g,'\n').replace(/\\"/g,'"').replace(/\\\\/g,'\\');
+  }
+  if(s.length>=2 && s[0]==="'" && s[s.length-1]==="'"){
+    return s.slice(1,-1).replace(/''/g,"'");
+  }
+  return s;
+}
+function splitKeyValue(s){
+  let quote='';
+  for(let i=0;i<s.length;i++){
+    const c=s[i];
+    if(quote==="'"){ if(c==="'"&&s[i+1]==="'"){i++;} else if(c==="'" ){quote='';} continue; }
+    if(quote==='"'){ if(c==='\\'){i++;} else if(c==='"'){quote='';} continue; }
+    if(c==="'"||c==='"'){quote=c;continue;}
+    if(c===':' && (i===s.length-1 || /\s/.test(s[i+1]))) return [s.slice(0,i).trim(),s.slice(i+1).trim()];
+  }
+  return null;
+}
+function parseYAML(src){
+  const lines=String(src||'').replace(/\r/g,'').split('\n');
+  let pos=0;
+  const indentOf=l=>{const m=l.match(/^ */);return m?m[0].length:0;};
+  function next(){
+    while(pos<lines.length){
+      const t=stripComment(lines[pos]).trim();
+      if(!t){pos++;continue;}
+      break;
+    }
+    return pos<lines.length?stripComment(lines[pos]):null;
+  }
+  function block(base){
+    const line=next();
+    if(line===null) return {};
+    const ind=indentOf(line);
+    if(ind<base) return {};
+    if(line.slice(ind).startsWith('- ')||line.trim()==='-'){
+      const arr=[];
+      while(pos<lines.length){
+        const l=next(); if(l===null) break;
+        const i=indentOf(l); if(i<ind) break;
+        const body=l.slice(i);
+        if(!body.startsWith('- ')) break;
+        arr.push(parseScalar(body.slice(2)));
+        pos++;
+      }
+      return arr;
+    }
+    const obj={};
+    while(pos<lines.length){
+      const l=next(); if(l===null) break;
+      const i=indentOf(l); if(i<ind) break;
+      const kv=splitKeyValue(l.slice(i));
+      if(!kv){pos++;continue;}
+      const [key,val]=kv;
+      pos++;
+      if(val==='') obj[key]=block(i+1);
+      else obj[key]=parseScalar(val);
+    }
+    return obj;
+  }
+  return block(0);
+}
+function needsQuote(s){
+  if(s===''||s==null) return true;
+  s=String(s);
+  if(/^\s|\s$/.test(s)) return true;
+  if(/^[-?:,\[\]{}#&*!|>'"%@`]/.test(s)) return true;
+  if(/:\s|#/.test(s)) return true;
+  if(/[\n\r\t]/.test(s)) return true;
+  if(/^(true|false|null|~|yes|no)$/i.test(s)) return true;
+  if(/^-?\d+(\.\d+)?$/.test(s)) return true;
+  return false;
+}
+function dumpScalar(v){
+  if(Array.isArray(v)) return '[]';
+  if(v==null||v==='') return '""';
+  const s=String(v);
+  if(!needsQuote(s)) return s;
+  return '"'+s.replace(/\\/g,'\\\\').replace(/"/g,'\\"').replace(/\n/g,'\\n')+'"';
+}
+function dumpYAML(st){
+  const L=['# CioData 语义层定义 · 由 GUI 编辑器生成',
+           '# condition / sql 为原始 SQL 片段，请按目标数据源方言填写',''];
+  L.push('meta:');
+  for(const k of ['name','description','table','time_column'])
+    L.push('  '+k+': '+dumpScalar((st.meta||{})[k]||''));
+  L.push('');
+  const order={metrics:['name','synonyms','description','condition','aggregation','value_column'],
+               dimensions:['name','column','synonyms','enum_values'],
+               time_presets:['name','synonyms','sql']};
+  for(const sec of ['metrics','dimensions','time_presets']){
+    L.push(sec+':');
+    const entries=Object.entries(st[sec]||{});
+    if(!entries.length){ L.push('  {}'); }
+    for(const [id,item] of entries){
+      L.push('  '+dumpScalar(id)+':');
+      for(const k of order[sec]){
+        const v=item[k];
+        if(Array.isArray(v)){
+          if(!v.length){ L.push('    '+k+': []'); }
+          else { L.push('    '+k+':'); for(const x of v) L.push('      - '+dumpScalar(x)); }
+        } else {
+          L.push('    '+k+': '+dumpScalar(v==null?'':v));
+        }
+      }
+    }
+    L.push('');
+  }
+  return L.join('\n').replace(/\n+$/,'\n');
+}
+
+/* ============================ 状态 ============================ */
+const SECTIONS=['metrics','dimensions','time_presets'];
+const FIELDS={
+  metrics:[
+    {k:'name',label:'显示名 *',ph:'例：活跃车辆数',req:true},
+    {k:'synonyms',label:'同义词',ph:'逗号分隔，例：活跃数,活跃量',list:true},
+    {k:'description',label:'说明',ph:'一句话说明，会进入 AI 提示词'},
+    {k:'condition',label:'业务条件（SQL 片段）*',ph:"例：status = 'UPDATING'",req:true,mono:true},
+    {k:'aggregation',label:'聚合方式',type:'select',options:['count','count_distinct','sum','avg','max','min']},
+    {k:'value_column',label:'值列',ph:'sum/avg 等非 count 聚合时必填',mono:true},
+  ],
+  dimensions:[
+    {k:'name',label:'显示名 *',ph:'例：波次',req:true},
+    {k:'column',label:'真实列名 *',ph:'例：wave',req:true,mono:true},
+    {k:'synonyms',label:'同义词',ph:'逗号分隔，例：升级波次,批次',list:true},
+    {k:'enum_values',label:'枚举白名单',ph:'逗号分隔；留空 = 开放维度',list:true},
+  ],
+  time_presets:[
+    {k:'name',label:'显示名 *',ph:'例：最近7天',req:true},
+    {k:'synonyms',label:'同义词',ph:'逗号分隔，例：上周,过去一周',list:true},
+    {k:'sql',label:'SQL 片段 *',ph:"例：event_time >= date_sub(current_date(), 7)",req:true,mono:true},
+  ],
+};
+const SKELETON={
+  meta:{name:'我的业务语义层',description:'复制本文件后按实际业务修改',table:'df',time_column:'event_time'},
+  metrics:{active_count:{name:'活跃数量',synonyms:['活跃数','活跃量'],description:'按条件统计的活跃记录数',condition:"status = 'ACTIVE'",aggregation:'count',value_column:''}},
+  dimensions:{
+    wave:{name:'波次',column:'wave',synonyms:['升级波次'],enum_values:['Wave1','Wave2','Wave3']},
+    status:{name:'状态',column:'status',synonyms:[],enum_values:[]},
+  },
+  time_presets:{
+    last_7d:{name:'最近7天',synonyms:['过去7天','近一周'],sql:"event_time >= date_sub(current_date(), 7)"},
+    this_week:{name:'本周',synonyms:[],sql:"event_time >= date_trunc('week', current_date())"},
+    all:{name:'全部时间',synonyms:['不限时间'],sql:''},
+  },
+};
+let state=JSON.parse(JSON.stringify(SKELETON));
+let fileHandle=null, fileName='';
+
+/* ============================ 渲染 ============================ */
+function esc(s){return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;')
+  .replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
+function valueOf(v,f){
+  if(Array.isArray(v)) return v.join(', ');
+  return v==null?'':String(v);
+}
+function fieldHTML(sec,id,f,val){
+  const attr='data-sec="'+esc(sec)+'" data-id="'+esc(id)+'" data-field="'+esc(f.k)+'"';
+  if(f.type==='select'){
+    return '<div class="field"><label>'+f.label+'</label><select '+attr+'>'+
+      f.options.map(o=>'<option'+(o===val?' selected':'')+'>'+esc(o)+'</option>').join('')+
+      '</select></div>';
+  }
+  if(f.list){
+    return '<div class="field"><label>'+f.label+'</label><input '+attr+
+      ' value="'+esc(val)+'" placeholder="'+esc(f.ph)+'"></div>';
+  }
+  return '<div class="field"><label>'+f.label+'</label><input '+attr+' class="'+(f.mono?'mono':'')+
+    '" value="'+esc(val)+'" placeholder="'+esc(f.ph)+'"></div>';
+}
+function cardHTML(sec,id,item){
+  const fields=FIELDS[sec].map(f=>fieldHTML(sec,id,f,valueOf(item[f.k],f))).join('');
+  return '<div class="card" data-sec="'+esc(sec)+'" data-id="'+esc(id)+'">'+
+    '<div class="card-head"><span class="tag">ID: '+esc(id)+'</span>'+
+    '<input data-sec="'+esc(sec)+'" data-id="'+esc(id)+'" data-field="__id__" value="'+esc(id)+'" title="改 ID 后回车或点别处生效">'+
+    '<span class="sp"></span><button class="small danger" onclick="delCard(\''+sec+'\',\''+esc(id)+'\')">删除</button></div>'+
+    '<div class="grid">'+fields+'</div></div>';
+}
+function renderForm(){
+  for(const el of document.querySelectorAll('[data-meta]'))
+    el.value=(state.meta||{})[el.dataset.meta]||'';
+  const names={metrics:'指标',dimensions:'维度',time_presets:'时间预设'};
+  for(const sec of SECTIONS){
+    const host=document.getElementById('sec-'+sec);
+    const entries=Object.entries(state[sec]||{});
+    host.innerHTML=entries.length?entries.map(([id,item])=>cardHTML(sec,id,item)).join(''):
+      '<div class="empty">暂无'+names[sec]+'，点右上角按钮新增。</div>';
+  }
+  validateAndRender();
+}
+function refreshPreview(){
+  document.getElementById('preview').value=dumpYAML(state);
+  validateAndRender();
+}
+function validateAndRender(){
+  for(const c of document.querySelectorAll('.card')) c.classList.remove('invalid');
+  const errs=[];
+  const mark=(sec,id)=>{const c=document.querySelector('.card[data-sec="'+sec+'"][data-id="'+CSS.escape(id)+'"]');if(c)c.classList.add('invalid');};
+  if(!(state.meta.name||'').trim()) errs.push('meta.name 不能为空');
+  if(!(state.meta.table||'').trim()) errs.push('meta.table 不能为空（本地数据填 df）');
+  for(const sec of SECTIONS){
+    for(const [id,item] of Object.entries(state[sec]||{})){
+      for(const f of FIELDS[sec]){
+        const v=item[f.k];
+        const empty=Array.isArray(v)?!v.length:!(String(v==null?'':v).trim());
+        if(f.req&&empty){errs.push(sec+'.'+id+'：「'+f.label.replace(' *','')+'」必填');mark(sec,id);}
+      }
+      const agg=item.aggregation||'count';
+      if(agg!=='count'&&agg!=='count_distinct'&&!(item.value_column||'').trim()){
+        errs.push(sec+'.'+id+'：聚合方式为 '+agg+'，必须填值列');mark(sec,id);
+      }
+      for(const k of ['condition','sql']){
+        if(/\b(insert|update|delete|drop|alter|create|truncate)\b/i.test(item[k]||'')){
+          errs.push(sec+'.'+id+'：'+k+' 含写操作关键字，运行时会被只读校验拦截');mark(sec,id);
+        }
+      }
+    }
+  }
+  const box=document.getElementById('status');
+  if(!errs.length){
+    box.className='ok';
+    box.innerHTML='✓ 校验通过。共 '+Object.keys(state.metrics).length+' 个指标 / '+
+      Object.keys(state.dimensions).length+' 个维度 / '+Object.keys(state.time_presets).length+' 个时间预设。';
+  }else{
+    box.className='err';
+    box.innerHTML='⚠ '+errs.length+' 处需要检查（仍可导出，但主程序可能拒绝加载）：<ul><li>'+
+      errs.map(esc).join('</li><li>')+'</li></ul>';
+  }
+  return {ok:!errs.length,errors:errs};
+}
+
+/* ============================ 交互 ============================ */
+function addCard(sec){
+  const n=Object.keys(state[sec]).length+1;
+  const prefix={metrics:'metric',dimensions:'dimension',time_presets:'preset'}[sec];
+  let id=prefix+'_'+n;
+  while(state[sec][id]) id=prefix+'_'+(n+Math.floor(Math.random()*900)+100);
+  const item={};
+  for(const f of FIELDS[sec]) item[f.k]=f.type==='select'?'count':(f.list?[]:'');
+  state[sec][id]=item;
+  renderForm();
+  setTimeout(()=>{const el=document.querySelector('.card[data-sec="'+sec+'"][data-id="'+CSS.escape(id)+'"] input');if(el)el.focus();},0);
+}
+function delCard(sec,id){
+  if(!confirm('确定删除「'+id+'」吗？此操作不可撤销。')) return;
+  delete state[sec][id]; renderForm();
+}
+function renameKey(sec,oldId,newId){
+  newId=(newId||'').trim();
+  if(!newId||newId===oldId){renderForm();return;}
+  if(state[sec][newId]){alert('ID「'+newId+'」已存在，请换一个');renderForm();return;}
+  const entry=state[sec][oldId];
+  delete state[sec][oldId]; state[sec][newId]=entry;
+  renderForm();
+}
+document.getElementById('form').addEventListener('input',e=>{
+  const el=e.target;
+  if(el.dataset.meta){
+    state.meta[el.dataset.meta]=el.value; refreshPreview(); return;
+  }
+  const {sec,id,field}=el.dataset;
+  if(!sec||!id||!field||field==='__id__') return;
+  const f=(FIELDS[sec]||[]).find(x=>x.k===field);
+  state[sec][id][field]=f&&f.list?
+    el.value.split(/[,，]/).map(s=>s.trim()).filter(Boolean):el.value;
+  refreshPreview();
+});
+document.getElementById('form').addEventListener('change',e=>{
+  const el=e.target;
+  if(el.dataset.field==='__id__') renameKey(el.dataset.sec,el.dataset.id,el.value);
+});
+
+function loadText(text){
+  try{
+    const obj=parseYAML(text);
+    if(!obj||typeof obj!=='object'||Array.isArray(obj)) throw new Error('根节点必须是映射');
+    for(const sec of ['meta',...SECTIONS]){
+      if(obj[sec]!=null&&typeof obj[sec]!=='object') throw new Error(sec+' 段格式不对');
+    }
+    state={
+      meta:Object.assign({name:'',description:'',table:'df',time_column:''},obj.meta||{}),
+      metrics:obj.metrics||{}, dimensions:obj.dimensions||{}, time_presets:obj.time_presets||{},
+    };
+    for(const sec of SECTIONS){
+      for(const [id,item] of Object.entries(state[sec])){
+        if(!item||typeof item!=='object') delete state[sec][id];
+        else for(const f of FIELDS[sec]) if(item[f.k]==null) item[f.k]=f.list?[]:'';
+      }
+    }
+    renderForm();
+    setStatus('已载入：'+fileName+'（'+Object.keys(state.metrics).length+' 指标）',true);
+  }catch(err){ setStatus('解析失败：'+err.message,false); }
+}
+function setStatus(text,ok){
+  const box=document.getElementById('status');
+  box.className=ok?'ok':'err';
+  box.textContent=text;
+}
+document.getElementById('btnNew').onclick=()=>{
+  if(!confirm('用骨架示例覆盖当前表单？未保存的修改会丢失。')) return;
+  state=JSON.parse(JSON.stringify(SKELETON)); fileName=''; fileHandle=null;
+  document.getElementById('fileName').textContent='（未保存）';
+  renderForm(); setStatus('已加载骨架示例，按需修改即可。',true);
+};
+async function openFile(){
+  if(window.showOpenFilePicker){
+    try{
+      const [h]=await window.showOpenFilePicker({types:[{description:'YAML 语义层',
+        accept:{'text/yaml':['.yaml','.yml'],'text/plain':['.txt']}}],multiple:false});
+      fileHandle=h; fileName=h.name;
+      document.getElementById('fileName').textContent=fileName;
+      loadText(await (await h.getFile()).text()); return;
+    }catch(e){ if(e.name==='AbortError') return; }
+  }
+  document.getElementById('fileInput').click();
+}
+document.getElementById('btnOpen').onclick=openFile;
+document.getElementById('fileInput').onchange=async e=>{
+  const f=e.target.files[0]; if(!f) return;
+  fileHandle=null; fileName=f.name;
+  document.getElementById('fileName').textContent=fileName;
+  loadText(await f.text()); e.target.value='';
+};
+document.getElementById('btnSave').onclick=async()=>{
+  const res=validateAndRender();
+  if(!res.ok&&!confirm('有 '+res.errors.length+' 处校验问题，仍要保存吗？')) return;
+  const text=dumpYAML(state);
+  const name=fileName||'semantic_layer.yaml';
+  if(fileHandle&&fileHandle.createWritable){
+    try{
+      const w=await fileHandle.createWritable(); await w.write(text); await w.close();
+      setStatus('✓ 已写回原文件：'+name,true); return;
+    }catch(err){ /* 权限被拒时走下载兜底 */ }
+  }
+  const blob=new Blob([text],{type:'text/yaml;charset=utf-8'});
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(blob); a.download=name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(()=>URL.revokeObjectURL(a.href),3000);
+  setStatus('已下载 '+name+'（浏览器不允许直接写回原文件，请手动覆盖）。',true);
+};
+
+renderForm();
+</script>
+</body>
+</html>

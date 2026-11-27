@@ -40,7 +40,7 @@ git clone <your-fork-or-this-repo>
 cd CioData
 python launcher.py             # auto-creates .venv, installs deps (mirror fallback), then runs
 # or: double-click run.bat (Windows)
-python selfcheck.py            # core self-checks (120 items)
+python selfcheck.py            # core self-checks (134 items)
 ```
 
 `launcher.py` uses your **system Python** (3.9–3.12 recommended; 3.12 best for `customtkinter`), creates a local `.venv`, installs `requirements.txt` with mirror fallback, and starts the app.
@@ -60,9 +60,11 @@ To connect Databricks on the source build, double-click **`install_databricks.ba
 | 🤖 AI Chat | Natural language → SQL, one-click "Adopt & Run" or "Adopt only" |
 | 🧩 **SQL Snippet Storage** | **10 slots by default** on the top-right (adjustable 1–50): name display + edit popup + adopt into editor |
 | 🧠 AI Backend | OpenAI-compatible API / local Ollama / Dify, three isolated backends |
-| 🧠 Prompts | 5 industry templates + custom business-term rules + advanced system-prompt editor; **separate zh/en prompts** |
+| 🧩 Semantic Layer | YAML-defined business logic; LLM emits intent JSON only, SQL compiled deterministically; automatic tagged fallback |
 | 👁️ Visible Fields | Toggle columns to show; view-only, never touches data |
 | 🔄 **Session Restore** | Reopen and continue where you left off: data source, SQL (editor + last executed), checked columns, page, page size and AI chat |
+| 📜 Run Log | Linear collapsible per-step record from YAML to SQL for every question; memory-only, cleared on exit |
+| 🛠️ YAML Editor | Single-file offline HTML in the package; maintain business definitions through forms |
 | 🌙 Theme / 🌐 Language | One-click light/dark toggle; Chinese/English UI switch (state preserved) |
 
 ### New: SQL Snippet Storage (v3.4)
@@ -102,6 +104,29 @@ Close the app and reopen it — your work is still there. On startup CioData re-
 - **Off switch**: set `"restore_session": false` in `settings.json`. The snapshot is still written on close, so re-enabling works immediately.
 
 Stored in `settings.json` → `session` / `restore_session`. The snapshot contains **local file paths and your SQL/chat text** — it stays on your machine and is never uploaded. Only a normal exit (closing the window) writes it; a crash or forced kill leaves the previous snapshot untouched.
+
+### New: Semantic Layer (YAML + LLM + JSON Schema)
+
+A "🧩 Semantic Layer" button sits at the top of the AI panel. Once a YAML is loaded, business definitions come from the config file:
+
+- **The LLM no longer writes SQL**: it only fills an intent JSON (`metric` / `filters` / `time_range` / `group_by`); SQL is 100% compiled deterministically from the YAML by code.
+- **Definitions stay private**: the model sees only names + synonyms + descriptions + allowed values; `condition`, real column names and time SQL fragments never enter the prompt.
+- **No silent mismatch**: if the user asks for a value outside the enum whitelist, the model must emit `__OUT_OF_LIST__` — validation fails immediately and falls back instead of substituting a look-alike value.
+- **Matched-definition echo**: above the compiled SQL you see "Matched: metric=… · wave=… · time=…" so you can verify the system understood you.
+- **Automatic fallback**: no YAML / two failed validations / compile error → Text-to-SQL, with a "Text-to-SQL fallback mode" tag on the bubble.
+- **Remembers the path**: the loaded YAML path is stored in `settings.json` and reloaded on startup.
+
+A `semantic_layer.example.yaml` skeleton ships with the app (placeholders only, no invented business data). The old "🧠 Prompts" section (templates / custom rules / advanced system prompt) is gone — put business rules into YAML `condition` instead.
+
+### New: Run Log
+
+Switch between "Chat" and "Run Log" with the segmented control at the top of the AI panel. Each question produces one Run with linear, collapsible steps: semantic snapshot → build prompt → LLM intent → JSON validation → SQL compilation → read-only check (fallback runs record the trigger and fallback prompt). Click a step to reveal its full input / output; long text stays collapsed but is never truncated.
+
+Logs are **memory-only** — closing the app clears them. Nothing is written to `settings.json` or disk, and no API keys or tokens are ever recorded.
+
+### New: GUI YAML Editor
+
+`YAML编辑器.html` in the package root opens directly in a browser (Chrome / Edge recommended), fully offline and with no Python dependency. Edit meta / metrics / dimensions / time presets through forms — synonyms and enum values are comma-separated; the YAML preview updates live with instant validation. Open an existing file to keep editing, and save back to the same file (or download if the browser denies direct write). No indentation, brackets or quoting needed.
 
 ---
 
@@ -154,10 +179,11 @@ Load one and ask in plain language, e.g. *"top 10 products by profit in Beijing"
 CioData/
 ├── main.py              # entry point
 ├── launcher.py          # source launcher (venv + dependency self-check + mirror install)
-├── config.py            # config center + 5 bilingual prompt templates
+├── config.py            # config center + 4 fixed prompts (intent/fallback, zh+en)
 ├── settings.py          # settings.json persistence
 ├── session.py           # session snapshot validation / source probe / re-read
-├── i18n.py              # zh/en UI strings (226 fully-paired keys)
+├── semantic_layer.py    # YAML load / intent validation / deterministic SQL compile
+├── i18n.py              # zh/en UI strings (231 fully-paired keys)
 ├── data_loader.py       # Excel/CSV/Databricks loading
 ├── sql_engine.py        # in-memory SQLite engine + read-only checks + timeout
 ├── charting.py          # chart engine: column profiling, smart defaults, Figure building
@@ -167,17 +193,20 @@ CioData/
 │   ├── sidebar.py       # left config panel
 │   ├── workspace.py     # SQL editor + results table
 │   ├── chart_window.py  # chart popup (single instance, follows data changes)
-│   ├── chat_panel.py    # AI chat
+│   ├── chat_panel.py    # AI chat + semantic entry + chat/log tabs
+│   ├── run_log_view.py  # collapsible run-log cards
 │   ├── sql_snippets.py  # SQL snippet storage (10 slots by default, adjustable)
 │   ├── sql_editor.py    # line-numbered highlighted editor
 │   ├── data_table.py    # paginated sortable table
 │   └── ...
-├── selfcheck.py         # core self-checks (120 items)
+├── selfcheck.py         # core self-checks (134 items)
 ├── generate_sample.py   # Chinese sample-data generator
 ├── generate_sample_en.py# English sample-data generator
 ├── assets/              # icon (icon.png / icon.ico)
 ├── run.bat              # source launcher (Windows)
 ├── run.sh               # source launcher (macOS / Linux)
+├── semantic_layer.example.yaml # semantic layer skeleton (shipped)
+├── YAML编辑器.html      # offline GUI YAML editor
 └── install_databricks.bat # one-click Databricks connector installer
 ```
 

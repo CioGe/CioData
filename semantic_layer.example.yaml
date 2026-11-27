@@ -1,0 +1,111 @@
+# =============================================================================
+# CioData 语义层骨架文件（示例 / 模板）
+# =============================================================================
+# 用法：
+#   1. 复制本文件，改名如 `我的业务.yaml`（非技术人员请用包根目录的 YAML编辑器.html）
+#   2. 把下面的占位内容改成你自己的业务口径
+#   3. 在 CioData 右侧 AI 面板点「语义层」→ 选择该文件
+#
+# 重要：本文件里的指标、维度、值都是**占位示例**，不对应任何真实业务数据。
+#       业务口径请由懂业务的人填写；填错口径会查出错的数。
+#
+# 方言提醒（必读）：
+#   condition 和 time_presets.*.sql 是**原始 SQL 片段**，会原样拼进最终 SQL，
+#   必须按你当前数据源的方言写：
+#     - Databricks / Spark SQL : date_sub(current_date(), 7)
+#     - 本地 Excel/CSV(SQLite) : date('now','-7 day')
+#   本骨架用 Spark SQL 写法作为示范。本地数据请自行改成 SQLite 写法。
+#   程序不在加载时做方言校验；方言写错会在执行时报错。
+# =============================================================================
+
+meta:
+  # 界面上显示的语义层名称（加载后在 AI 面板看到的就是它）
+  name: 我的业务语义层
+  # 一句话描述，仅给人看
+  description: 复制本文件后按实际业务修改
+  # 目标表名。本地 Excel/CSV 固定填 df；Databricks 填完整表名
+  table: df
+  # 时间列名，供 time_presets 的 SQL 片段引用（可选）
+  time_column: event_time
+
+# -----------------------------------------------------------------------------
+# metrics：可问的「指标」。LLM 只能看到 name / synonyms / description，
+#          看不到 condition / aggregation / value_column —— 这些由代码编译进 SQL。
+# -----------------------------------------------------------------------------
+metrics:
+  # 指标 ID（英文下划线，给 LLM 填槽位用）。可改成你的业务 ID，改完下方的 ID 也要跟着改
+  active_count:
+    # 显示名，进 prompt
+    name: 活跃数量
+    # 同义词列表，提升命中率；用户口语里怎么叫就怎么填
+    synonyms:
+      - 活跃数
+      - 活跃量
+    # 一句话说明，进 prompt，帮 LLM 判断该不该选这个指标
+    description: 按条件统计的活跃记录数
+    # 【不暴露给 LLM】业务口径主条件，原样编译进 WHERE
+    condition: status = 'ACTIVE'
+    # 聚合方式：count / count_distinct / sum / avg / max / min
+    # 注意：这里填了就以这里为准，LLM 输出什么都被覆盖
+    aggregation: count
+    # 非 count 类聚合必须填目标列；count 可留空
+    value_column: ""
+
+# -----------------------------------------------------------------------------
+# dimensions：可筛选 / 可分组的「维度」。LLM 只能看到 name / synonyms / enum_values，
+#             看不到 column —— 真实列名由代码拼进 SQL。
+# -----------------------------------------------------------------------------
+dimensions:
+  # 维度 ID
+  wave:
+    name: 波次
+    synonyms:
+      - 批次
+      - 波
+    # 真实列名（不暴露给 LLM）
+    column: wave
+    # 枚举白名单：非空时 LLM 填的值必须命中，否则触发兜底（防静默错配）。
+    # 这里只放占位值，请替换成你真实的枚举值。
+    enum_values:
+      - Wave1
+      - Wave2
+      - Wave3
+
+  region:
+    name: 地区
+    synonyms:
+      - 区域
+    column: region
+    # 开放维度：空列表 = 不做白名单校验，任意值都允许，但引号转义照常生效。
+    # 适用于金额区间、自由文本等无法枚举的场景。
+    enum_values: []
+
+# -----------------------------------------------------------------------------
+# time_presets：时间短语 → SQL 片段。LLM 只能看到 name / synonyms，
+#               看不到 sql —— 片段原样编译进 WHERE。
+# -----------------------------------------------------------------------------
+time_presets:
+  # all 是必需的，表示「不限时间」，sql 必须是空串
+  all:
+    name: 全部时间
+    synonyms:
+      - 不限时间
+      - 所有时间
+    sql: ""
+
+  last_7_days:
+    name: 最近7天
+    synonyms:
+      - 近7天
+      - 七天
+      - 最近一周
+    # Spark SQL 写法；本地 SQLite 请改成：event_time >= date('now','-7 day')
+    sql: event_time >= date_sub(current_date(), 7)
+
+  this_month:
+    name: 本月
+    synonyms:
+      - 这个月
+      - 当月
+    # Spark SQL 写法；本地 SQLite 请改成：strftime('%Y-%m', event_time) = strftime('%Y-%m','now')
+    sql: date_trunc('month', event_time) = date_trunc('month', current_date())

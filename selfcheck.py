@@ -126,15 +126,18 @@ def main():
     check("英文错误消息", err.startswith("❌") and "Write keyword" in err, err)
     i18n.set_language("zh")
 
-    check("模板数量=5", len(config.PROMPT_TEMPLATES) == 5)
-    for name, tpl in config.PROMPT_TEMPLATES.items():
-        ok = "{schema}" in tpl["system_prompt"] and "{custom_rules}" in tpl["system_prompt"]
-        check(f"模板占位符完整: {name}", ok)
-        # 模板名/描述必须走 i18n：i18n.t() 缺键时原样返回键名，据此可判定漏翻
-        nk = tpl.get("name_key", "")
-        check(f"模板名称已国际化: {name}", bool(nk) and i18n.t(nk) != nk)
-        dk = tpl.get("desc_key", "")
-        check(f"模板描述已国际化: {name}", bool(dk) and i18n.t(dk) != dk)
+    check("旧模板常量已删除",
+          not hasattr(config, "PROMPT_TEMPLATES")
+          and not hasattr(config, "DEFAULT_TEMPLATE"))
+    check("INTENT_PROMPT 中英均含 {options}",
+          "{options}" in config.INTENT_PROMPT_ZH
+          and "{options}" in config.INTENT_PROMPT_EN)
+    check("FALLBACK_SQL_PROMPT 中英均含 {schema}",
+          "{schema}" in config.FALLBACK_SQL_PROMPT_ZH
+          and "{schema}" in config.FALLBACK_SQL_PROMPT_EN)
+    check("兜底提示词不含旧 custom_rules 占位符",
+          "{custom_rules}" not in config.FALLBACK_SQL_PROMPT_ZH
+          and "{custom_rules}" not in config.FALLBACK_SQL_PROMPT_EN)
     check("默认SQL表名为df", "df" in config.DEFAULT_SQL)
     check("后端含ollama", "ollama" in config.LLM_BACKENDS and "local" not in config.LLM_BACKENDS)
     for v, k in config.ROW_LIMIT_OPTIONS:
@@ -144,7 +147,8 @@ def main():
     import re as _re
     ui_missing = []
     _here = os.path.dirname(os.path.abspath(__file__))
-    for fn in ("ui/app.py", "ui/sidebar.py", "ui/chart_window.py",
+    for fn in ("ui/app.py", "ui/sidebar.py", "ui/chat_panel.py",
+               "ui/run_log_view.py", "ui/chart_window.py",
                "ui/data_table.py", "ui/workspace.py"):
         path = os.path.join(_here, fn)
         if not os.path.exists(path):
@@ -338,9 +342,14 @@ def main():
                          {"role": "system", "content": "应丢弃"},
                          {"role": "assistant", "content": "SELECT 1"}, 42],
     })
-    check("聊天日志只保留合法 (kind, str)",
-          chat["chat_log"] == [["user", "按城市汇总"], ["sql", "SELECT 城市 FROM df"]],
+    check("聊天日志规范化为 (kind, str, tag) 三元组",
+          chat["chat_log"] == [["user", "按城市汇总", ""],
+                               ["sql", "SELECT 城市 FROM df", ""]],
           chat["chat_log"])
+    check("旧二元组聊天日志自动升级",
+          _sess.normalize({"v": 1,
+                           "chat_log": [["sql", "SELECT 1", "兜底标注"]]})["chat_log"]
+          == [["sql", "SELECT 1", "兜底标注"]])
     check("LLM 上下文只保留 user/assistant",
           len(chat["chat_history"]) == 2
           and chat["chat_history"][0]["role"] == "user", chat["chat_history"])
@@ -419,7 +428,7 @@ def main():
               back is not None and back["sql"] == "SELECT * FROM df"
               and back["page"] == 3 and back["source"]["kind"] == "file")
         check("聊天日志可随快照往返",
-              back["chat_log"] == [["user", "继续"], ["sql", "SELECT 1"]])
+              back["chat_log"] == [["user", "继续", ""], ["sql", "SELECT 1", ""]])
     finally:
         if os.path.exists(tmp_s):
             os.remove(tmp_s)
@@ -429,6 +438,122 @@ def main():
     check("App 关闭时写会话快照", "_session_snapshot()" in app_src)
     check("App 启动时读会话快照", "restore_session" in app_src)
     check("App 有恢复流程入口", "_try_restore_session" in app_src)
+
+    # ---------- 9. 语义层 / Run Log / YAML 编辑器 ----------
+    print("\n[9] 语义层 / Run Log / YAML 编辑器")
+    import json as _json
+    import re as _re2
+    import yaml as _yaml
+    import semantic_layer as _sl
+    from sql_engine import validate_readonly_query as _vrq
+
+    ypath = os.path.join(_PROJECT, "semantic_layer.example.yaml")
+    check("YAML 骨架文件存在", os.path.isfile(ypath))
+    _raw = None
+    if os.path.isfile(ypath):
+        try:
+            with open(ypath, encoding="utf-8") as f:
+                _raw = _yaml.safe_load(f)
+        except Exception as e:
+            check("YAML 骨架可被 safe_load 解析", False, str(e))
+    check("YAML 骨架可被 safe_load 解析", isinstance(_raw, dict))
+    check("YAML 骨架含四个必需分段",
+          isinstance(_raw, dict) and all(
+              k in _raw for k in ("meta", "metrics", "dimensions", "time_presets")))
+
+    try:
+        _layer = _sl.load_file(ypath)
+        _mid = next(iter(_layer.metrics))
+        _dim = next((k for k, v in _layer.dimensions.items()
+                     if v.get("enum_values")), next(iter(_layer.dimensions)))
+        _dim_value = (_layer.dimensions[_dim].get("enum_values") or ["X"])[0]
+        _pid = next(iter(_layer.time_presets))
+        _intent = {
+            "metric": _mid,
+            "filters": [{"dimension": _dim, "op": "=", "value": _dim_value}],
+            "time_range": {"preset": _pid},
+            "aggregation": "count",
+        }
+        _ok_i, _parsed = _layer.validate(_json.dumps(_intent, ensure_ascii=False))
+        _sql = _layer.compile(_parsed) if _ok_i else ""
+        check("骨架示例可编译出 SQL", _ok_i and bool(_sql), str(_parsed))
+        check("编译 SQL 以 SELECT 开头", _sql.upper().startswith("SELECT"), _sql)
+        check("编译 SQL 不含写关键字",
+              _re2.search(r"\b(insert|update|delete|drop|alter|create|truncate)\b",
+                          _sql, _re2.I) is None, _sql)
+        check("只读校验放行编译结果", _vrq(_sql)[0], _sql)
+        echo = _layer.echo_line(_parsed)
+        check("口径回显包含 metric/维度/时间",
+              "metric=" in echo and "时间=" in echo, echo)
+        _miss = _json.dumps({
+            "metric": _mid,
+            "filters": [{"dimension": _dim, "op": "=",
+                         "value": _sl.OUT_OF_LIST}],
+        })
+        check("OUT_OF_LIST 直接判失败并触发兜底",
+              _layer.validate(_miss)[0] is False)
+        _bad_metric = _json.dumps({"metric": "__NOT_EXIST__"})
+        check("未知 metric 被校验拦截", _layer.validate(_bad_metric)[0] is False)
+        _opt_text = _layer.build_prompt_options()
+        _conds = [str(v.get("condition", "")) for v in _layer.metrics.values()
+                  if v.get("condition")]
+        _sqls = [str(v.get("sql", "")) for v in _layer.time_presets.values()
+                 if v.get("sql")]
+        check("prompt 选项不泄露 condition/sql 片段",
+              all(c not in _opt_text for c in _conds)
+              and all(x not in _opt_text for x in _sqls))
+    except Exception as e:
+        check("语义层骨架端到端编译", False, str(e))
+
+    _old_i18n = ("sidebar.prompts", "prompt.template", "prompt.rules",
+                 "prompt.adv_show", "prompt.adv_hide", "prompt.adv_reset",
+                 "prompt.custom_rules_header", "prompt.custom_rules_placeholder")
+    check("旧提示词 i18n 键已清除",
+          not any(k in zh_keys or k in en_keys for k in _old_i18n))
+    check("语义层 i18n 键中英齐全",
+          all(k in zh_keys and k in en_keys for k in (
+              "chat.semantic_load", "chat.semantic_none", "chat.fallback_tag",
+              "log.tab.chat", "log.tab.run", "log.step.0", "log.step.5",
+              "log.step.fallback", "log.empty")))
+
+    from llm_client import LLMClient as _LLMClient
+    check("LLMClient.ask_json 已实现", hasattr(_LLMClient, "ask_json"))
+
+    _ed = os.path.join(_PROJECT, "YAML编辑器.html")
+    check("YAML 编辑器单文件存在", os.path.isfile(_ed))
+    if os.path.isfile(_ed):
+        _ed_src = open(_ed, encoding="utf-8").read()
+        check("YAML 编辑器全程离线（无外链脚本）",
+              "http://" not in _ed_src and "https://" not in _ed_src
+              and "<script>" in _ed_src)
+        check("YAML 编辑器有表单与保存机制",
+              "showOpenFilePicker" in _ed_src and "createWritable" in _ed_src
+              and "parseYAML" in _ed_src and "dumpYAML" in _ed_src)
+
+    _cp = open(os.path.join(_PROJECT, "ui", "chat_panel.py"),
+               encoding="utf-8").read()
+    check("ChatPanel 有语义层与日志 API",
+          all(x in _cp for x in ("def set_semantic_name", "def refresh_logs",
+                                 "def get_tab", "def set_tab",
+                                 "on_load_semantic", "def add_sql")))
+    _rlv = open(os.path.join(_PROJECT, "ui", "run_log_view.py"),
+                encoding="utf-8").read()
+    check("RunLogView 折叠卡片已实现",
+          "class RunLogView" in _rlv and "pack_forget" in _rlv
+          and "def render" in _rlv)
+    check("App 已删除旧提示词调用",
+          "get_prompt_config" not in app_src
+          and "PROMPT_TEMPLATES" not in app_src)
+    check("App 有语义层加载与恢复入口",
+          "_on_load_semantic" in app_src and "_restore_semantic" in app_src)
+    check("App 有兜底标注与口径回显",
+          "chat.fallback_tag" in app_src and "chat.echo" in app_src)
+    check("App 收集运行日志", "self.run_logs.append(run)" in app_src)
+    _st = open(os.path.join(_PROJECT, "settings.py"), encoding="utf-8").read()
+    check("settings 有语义层路径键",
+          "semantic_yaml_path" in _st and "semantic_yaml_name" in _st)
+    check("settings 已删旧提示词键",
+          "prompt_template" not in _st and "custom_rules" not in _st)
 
     print("\n" + "=" * 56)
     if _FAIL == 0:

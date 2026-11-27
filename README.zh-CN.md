@@ -40,7 +40,7 @@ git clone <your-fork-or-this-repo>
 cd CioData
 python launcher.py             # 自动创建 .venv、装依赖（多镜像回退）后启动
 # 或直接双击 run.bat（Windows）
-python selfcheck.py            # 核心逻辑自检（120 项）
+python selfcheck.py            # 核心逻辑自检（134 项）
 ```
 
 `launcher.py` 使用**本机 Python**（推荐 3.12；3.9–3.12 均可，`customtkinter` 在 3.12 上最稳），自动创建本地 `.venv`、按 `requirements.txt` 安装依赖（清华/阿里/官方镜像自动回退），然后启动应用。
@@ -60,9 +60,11 @@ python selfcheck.py            # 核心逻辑自检（120 项）
 | 🤖 AI 对话 | 自然语言 → SQL，一键「采用并执行」或「仅采用」 |
 | 🧩 **SQL 语句 DIY 存储** | **右侧默认 10 个槽位（可增减 1–50）**：名称显示 + 编辑弹窗（自定义名称/语句）+ 采用（一键置入编辑器） |
 | 🧠 AI 后端 | OpenAI 兼容 API / Ollama 本地模型 / Dify，三种互不污染 |
-| 🧠 提示词 | 5 套行业模板 + 自定义业务术语规则 + 高级 system prompt 编辑；**中英文提示词各自独立** |
+| 🧩 语义层 | YAML 定义业务口径，LLM 只输出意图 JSON，SQL 由代码确定性编译；失败自动兜底并标注 |
 | 👁️ 显示字段 | 勾选控制展示列，只影响视图不动数据 |
 | 🔄 **关闭后恢复上次会话** | 重开接着上次的进度：数据源、SQL（编辑器文本 + 上次执行的语句）、字段勾选、页码、每页行数、AI 对话 |
+| 📜 运行日志 | 每次提问按 Step 线性折叠记录从 YAML 到 SQL 的全过程；仅内存，关闭即清空 |
+| 🛠️ YAML 编辑器 | 包内单文件 HTML，浏览器离线打开，表单式维护业务口径 |
 | 🌙 主题 / 🌐 语言 | 浅色/暗色一键切换；中文/English 界面切换（状态不丢） |
 
 ### 新增：SQL 语句 DIY 存储（v3.4）
@@ -102,6 +104,29 @@ python selfcheck.py            # 核心逻辑自检（120 项）
 - **可关闭**：在 `settings.json` 里设 `"restore_session": false`。关闭时快照照常写入，重新打开开关立刻生效。
 
 数据持久化在 `settings.json` 的 `session` / `restore_session`。快照里含**本地文件路径、SQL 文本、AI 对话文本**，全部只留在本机、绝不上传。只有正常关闭窗口才会写入；崩溃或强杀不会破坏上一次的快照。
+
+### 新增：语义层（YAML + LLM + JSON Schema）
+
+右侧 AI 面板顶部新增「🧩 语义层」按钮。加载一份 YAML 后，业务口径由配置文件说了算：
+
+- **LLM 不再直接写 SQL**：它只做意图识别，输出 JSON（`metric` / `filters` / `time_range` / `group_by`）；SQL 100% 由代码按 YAML 确定性拼出。
+- **口径不外泄**：给模型的只有「指标名 + 同义词 + 说明 + 可选值」；`condition`、真实列名、时间 SQL 片段永远不进提示词。
+- **防静默错配**：用户问的值不在枚举白名单里时，模型必须填 `__OUT_OF_LIST__`，校验层直接判失败走兜底，绝不拿近似值顶替。
+- **气泡口径回显**：编译出的 SQL 上方显示「命中：metric=… · 波次=… · 时间=…」，一眼核对系统理解是否正确。
+- **失败自动兜底**：未加载 YAML / 两次校验不过 / 编译失败 → 走 Text-to-SQL，气泡标注「Text-to-SQL 兜底模式」。
+- **路径自动记忆**：加载过的 YAML 路径写进 `settings.json`，下次启动自动重载。
+
+随包附 `semantic_layer.example.yaml` 骨架，只有占位示例，不塞编造的业务数据。原「🧠 提示词」配置区（模板 / 自定义规则 / 高级 system prompt）已删除，业务口径请写进 YAML 的 `condition`。
+
+### 新增：运行日志（Run Log）
+
+AI 面板顶部可切「对话 / 日志」。每次提问生成一条 Run，按 Step 线性折叠记录：语义层快照 → 组装 Prompt → LLM 意图识别 → JSON 校验 → SQL 编译 → 只读校验；兜底时记录触发原因与兜底提示词。点卡片标题展开看完整输入 / 输出，长文本默认收起但不截断。
+
+日志**只存内存**，关掉程序即清空，不写 `settings.json`、不落文件，也不会记录 API Key / Token。
+
+### 新增：GUI 版 YAML 编辑器
+
+包根目录的 `YAML编辑器.html` 双击用浏览器打开即可（Chrome / Edge 推荐），完全离线、不依赖 Python。表单式维护基本信息 / 指标 / 维度 / 时间预设，同义词和枚举值用逗号分隔输入，底部实时预览 YAML 并即时校验。支持「打开」现有文件继续编辑、「保存」写回原文件（浏览器不支持时下载后手动覆盖）。不懂 YAML 语法也能维护业务口径。
 
 ---
 
@@ -155,10 +180,11 @@ python selfcheck.py            # 核心逻辑自检（120 项）
 CioData/
 ├── main.py              # 入口
 ├── launcher.py          # 源码版启动器（venv + 依赖自检 + 多镜像安装）
-├── config.py            # 配置中心 + 5 套双语提示词模板
+├── config.py            # 配置中心 + 四段固定提示词（意图/兜底，中英各一）
 ├── settings.py          # settings.json 持久化
 ├── session.py           # 会话快照校验 / 数据源探测 / 重新读取
-├── i18n.py              # 中英文界面字符串（226 键全量配对）
+├── semantic_layer.py    # YAML 加载 / 意图校验 / 确定性 SQL 编译
+├── i18n.py              # 中英文界面字符串（231 键全量配对）
 ├── data_loader.py       # Excel/CSV/Databricks 加载
 ├── sql_engine.py        # SQLite 内存引擎 + 只读校验 + 超时保护
 ├── charting.py          # 图表引擎：列类型画像 / 智能选图 / 生成 Figure
@@ -168,17 +194,20 @@ CioData/
 │   ├── sidebar.py       # 左侧配置区
 │   ├── workspace.py     # SQL 编辑器 + 结果表格
 │   ├── chart_window.py  # 图表弹窗（单例，随数据变动重绘）
-│   ├── chat_panel.py    # AI 对话
+│   ├── chat_panel.py    # AI 对话 + 语义层入口 + 对话/日志 Tab
+│   ├── run_log_view.py  # 运行日志折叠卡片
 │   ├── sql_snippets.py  # SQL 语句 DIY 存储（默认 10 槽位，可增减）
 │   ├── sql_editor.py    # 行号 + 高亮编辑器
 │   ├── data_table.py    # 分页排序表格
 │   └── ...
-├── selfcheck.py         # 自检（120 项）
+├── selfcheck.py         # 自检（134 项）
 ├── generate_sample.py   # 中文示例数据生成
 ├── generate_sample_en.py# 英文示例数据生成
 ├── assets/              # 图标（icon.png / icon.ico）
 ├── run.bat              # 源码版启动器（Windows）
 ├── run.sh               # 源码版启动器（macOS / Linux）
+├── semantic_layer.example.yaml # 语义层骨架（随包发布）
+├── YAML编辑器.html      # 离线 GUI 版 YAML 编辑器
 └── install_databricks.bat # Databricks 连接器一键安装
 ```
 

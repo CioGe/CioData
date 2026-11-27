@@ -1,0 +1,142 @@
+# -*- coding: utf-8 -*-
+"""
+运行日志视图：一次提问 = 一条 Run，每个 Run 内按 Step 竖排折叠卡片。
+
+纯展示组件，不碰 App 状态；Run 由工作线程组装成 dict 后经主线程传入。
+内容仅存内存，关闭程序即清空（不写 settings、不落文件）。
+"""
+
+import customtkinter as ctk
+
+from . import theme as T
+from .widgets import FontsHolder
+import i18n
+
+LONG_TEXT = 3000
+
+
+class RunLogView(ctk.CTkScrollableFrame):
+    """运行日志列表（最新在最上）。"""
+
+    def __init__(self, master, **kw):
+        super().__init__(
+            master, fg_color="transparent", corner_radius=0,
+            scrollbar_button_color=T.BORDER_STRONG, **kw,
+        )
+        self._fonts = FontsHolder.get()
+        self._runs = []
+        self._placeholder()
+
+    # ---------- 对外 API ----------
+    def render(self, runs):
+        """用完整的 Run 列表重绘（每次有新 Run 时由 App 调用）。"""
+        for w in self.winfo_children():
+            w.destroy()
+        self._runs = list(runs or [])
+        if not self._runs:
+            self._placeholder()
+            return
+        for run in reversed(self._runs):
+            if isinstance(run, dict):
+                self._draw_run(run)
+
+    def _placeholder(self):
+        ctk.CTkLabel(
+            self, text=i18n.t("log.empty"), font=self._fonts.small,
+            text_color=T.TEXT_3, justify="left", wraplength=250,
+        ).pack(anchor="w", padx=8, pady=10)
+
+    # ---------- 绘制 ----------
+    def _draw_run(self, run):
+        card = ctk.CTkFrame(
+            self, fg_color=T.SURFACE, border_width=1,
+            border_color=T.BORDER, corner_radius=T.RADIUS_SM,
+        )
+        card.pack(fill="x", padx=6, pady=(0, 8))
+
+        top = ctk.CTkFrame(card, fg_color="transparent")
+        top.pack(fill="x", padx=8, pady=(7, 2))
+        mode = run.get("mode", "fallback")
+        compiled = mode == "compiled"
+        badge = i18n.t("log.step.4") if compiled else i18n.t("log.step.fallback")
+        ctk.CTkLabel(
+            top, text=badge, font=self._fonts.tiny,
+            text_color=T.SUCCESS if compiled else T.WARNING,
+            fg_color=T.SUCCESS_SOFT if compiled else T.WARNING_SOFT,
+            corner_radius=4, padx=5, pady=1,
+        ).pack(side="left")
+        ctk.CTkLabel(top, text=str(run.get("time", "")), font=self._fonts.tiny,
+                     text_color=T.TEXT_3).pack(side="right")
+
+        question = str(run.get("question", ""))
+        short = question if len(question) <= 80 else question[:77] + "..."
+        ctk.CTkLabel(
+            card, text=short, font=self._fonts.small, text_color=T.TEXT,
+            anchor="w", justify="left", wraplength=260,
+        ).pack(fill="x", padx=8, pady=(2, 6))
+
+        steps = run.get("steps", [])
+        if not isinstance(steps, list):
+            steps = []
+        for step in steps:
+            if isinstance(step, dict):
+                self._draw_step(card, step)
+
+    def _draw_step(self, parent, step):
+        title = str(step.get("title", ""))
+        status = step.get("status", "ok")
+        ms = step.get("ms", 0)
+        try:
+            ms = int(ms)
+        except (TypeError, ValueError):
+            ms = 0
+        inp = str(step.get("input", ""))
+        out = str(step.get("output", ""))
+        chars = len(inp) + len(out)
+
+        color = T.SUCCESS if status == "ok" else (
+            T.ERROR if status == "fail" else T.TEXT_3)
+        mark = "✓" if status == "ok" else ("✕" if status == "fail" else "–")
+        extra = " · %d字" % chars if chars > LONG_TEXT else ""
+        label = "%s %s · %d ms%s" % (mark, title, ms, extra)
+
+        outer = ctk.CTkFrame(
+            parent, fg_color=T.SURFACE_2, corner_radius=T.RADIUS_SM,
+            border_width=1, border_color=T.BORDER,
+        )
+        outer.pack(fill="x", padx=6, pady=(0, 4))
+
+        state = {"open": False}
+        detail = ctk.CTkFrame(outer, fg_color="transparent")
+
+        def toggle():
+            state["open"] = not state["open"]
+            if state["open"]:
+                detail.pack(fill="x", padx=6, pady=(2, 6))
+                btn.configure(text_color=T.ACCENT)
+            else:
+                detail.pack_forget()
+                btn.configure(text_color=color)
+
+        btn = ctk.CTkButton(
+            outer, text=label, command=toggle, height=24, anchor="w",
+            font=self._fonts.tiny, text_color=color, fg_color="transparent",
+            hover_color=T.HOVER, corner_radius=4,
+        )
+        btn.pack(fill="x", padx=4, pady=(3, 1))
+
+        self._text_block(detail, i18n.t("log.input"), inp, height=64)
+        self._text_block(detail, i18n.t("log.output"), out, height=80)
+
+    def _text_block(self, parent, caption, content, height):
+        ctk.CTkLabel(parent, text=caption, font=self._fonts.tiny,
+                     text_color=T.TEXT_2, anchor="w").pack(fill="x", pady=(4, 1))
+        box = ctk.CTkTextbox(
+            parent, height=height, wrap="word", font=self._fonts.mono_sm,
+            fg_color=T.CODE_BG, text_color=T.CODE_TEXT,
+            border_width=1, border_color=T.BORDER,
+            corner_radius=T.RADIUS_SM,
+        )
+        box.insert("1.0", content or "")
+        box.configure(state="disabled")
+        box.pack(fill="x")
