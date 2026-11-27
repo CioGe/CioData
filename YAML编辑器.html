@@ -229,6 +229,10 @@ function dumpScalar(v){
   if(!needsQuote(s)) return s;
   return '"'+s.replace(/\\/g,'\\\\').replace(/"/g,'\\"').replace(/\n/g,'\\n')+'"';
 }
+function dumpScalarQuote(v){
+  const s=String(v==null?'':v);
+  return '"'+s.replace(/\\/g,'\\\\').replace(/"/g,'\\"').replace(/\n/g,'\\n')+'"';
+}
 function dumpYAML(st){
   const L=['# CioData 语义层定义 · 由 GUI 编辑器生成',
            '# condition / sql 为原始 SQL 片段，请按目标数据源方言填写',''];
@@ -237,7 +241,7 @@ function dumpYAML(st){
     L.push('  '+k+': '+dumpScalar((st.meta||{})[k]||''));
   L.push('');
   const order={metrics:['name','synonyms','description','condition','aggregation','value_column'],
-               dimensions:['name','column','synonyms','enum_values'],
+               dimensions:['name','column','synonyms','enum_values','value_map'],
                time_presets:['name','synonyms','sql']};
   for(const sec of ['metrics','dimensions','time_presets']){
     L.push(sec+':');
@@ -247,6 +251,15 @@ function dumpYAML(st){
       L.push('  '+dumpScalar(id)+':');
       for(const k of order[sec]){
         const v=item[k];
+        if(k==='value_map'){
+          if(!v||typeof v!=='object'||Array.isArray(v)) continue;
+          const pairs=Object.entries(v).filter(p=>String(p[0]).trim()
+            &&String(p[1]==null?'':p[1]).trim());
+          if(!pairs.length) continue;
+          L.push('    value_map:');
+          for(const p of pairs) L.push('      '+dumpScalar(p[0])+': '+dumpScalarQuote(p[1]));
+          continue;
+        }
         if(Array.isArray(v)){
           if(!v.length){ L.push('    '+k+': []'); }
           else { L.push('    '+k+':'); for(const x of v) L.push('      - '+dumpScalar(x)); }
@@ -276,6 +289,7 @@ const FIELDS={
     {k:'column',label:'真实列名 *',ph:'例：wave',req:true,mono:true},
     {k:'synonyms',label:'同义词',ph:'逗号分隔，例：升级波次,批次',list:true},
     {k:'enum_values',label:'枚举白名单',ph:'逗号分隔；留空 = 开放维度',list:true},
+    {k:'value_map',label:'值映射（可选）',ph:"每行：逻辑值 => SQL片段，例 Wave1 => wave LIKE 'Wave1%'",map:true},
   ],
   time_presets:[
     {k:'name',label:'显示名 *',ph:'例：最近7天',req:true},
@@ -287,7 +301,7 @@ const SKELETON={
   meta:{name:'我的业务语义层',description:'复制本文件后按实际业务修改',table:'df',time_column:'event_time'},
   metrics:{active_count:{name:'活跃数量',synonyms:['活跃数','活跃量'],description:'按条件统计的活跃记录数',condition:"status = 'ACTIVE'",aggregation:'count',value_column:''}},
   dimensions:{
-    wave:{name:'波次',column:'wave',synonyms:['升级波次'],enum_values:['Wave1','Wave2','Wave3']},
+    wave:{name:'波次',column:'wave',synonyms:['升级波次'],enum_values:['Wave1','Wave2','Wave3'],value_map:{Wave1:"wave LIKE 'Wave1%'"}},
     status:{name:'状态',column:'status',synonyms:[],enum_values:[]},
   },
   time_presets:{
@@ -303,6 +317,11 @@ let fileHandle=null, fileName='';
 function esc(s){return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;')
   .replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
 function valueOf(v,f){
+  if(f.map){
+    if(v&&typeof v==='object'&&!Array.isArray(v))
+      return Object.entries(v).map(p=>p[0]+' => '+p[1]).join('\n');
+    return '';
+  }
   if(Array.isArray(v)) return v.join(', ');
   return v==null?'':String(v);
 }
@@ -312,6 +331,10 @@ function fieldHTML(sec,id,f,val){
     return '<div class="field"><label>'+f.label+'</label><select '+attr+'>'+
       f.options.map(o=>'<option'+(o===val?' selected':'')+'>'+esc(o)+'</option>').join('')+
       '</select></div>';
+  }
+  if(f.map){
+    return '<div class="field" style="grid-column:1/-1"><label>'+f.label+'</label>'+
+      '<textarea '+attr+' class="mono" rows="2" placeholder="'+esc(f.ph)+'">'+esc(val)+'</textarea></div>';
   }
   if(f.list){
     return '<div class="field"><label>'+f.label+'</label><input '+attr+
@@ -366,6 +389,22 @@ function validateAndRender(){
           errs.push(sec+'.'+id+'：'+k+' 含写操作关键字，运行时会被只读校验拦截');mark(sec,id);
         }
       }
+      const vm=item.value_map;
+      if(vm&&typeof vm==='object'&&!Array.isArray(vm)){
+        for(const [key,frag] of Object.entries(vm)){
+          if(!String(key).trim()||!String(frag==null?'':frag).trim()){
+            errs.push(sec+'.'+id+'：值映射每行必须是「逻辑值 => SQL片段」');mark(sec,id);
+          }
+        }
+        const enumVals=(item.enum_values||[]).map(String);
+        if(enumVals.length){
+          for(const key of Object.keys(vm)){
+            if(enumVals.indexOf(key)<0){
+              errs.push(sec+'.'+id+'：值映射的「'+key+'」不在枚举白名单里，LLM 永远填不到它');mark(sec,id);
+            }
+          }
+        }
+      }
     }
   }
   const box=document.getElementById('status');
@@ -388,7 +427,7 @@ function addCard(sec){
   let id=prefix+'_'+n;
   while(state[sec][id]) id=prefix+'_'+(n+Math.floor(Math.random()*900)+100);
   const item={};
-  for(const f of FIELDS[sec]) item[f.k]=f.type==='select'?'count':(f.list?[]:'');
+  for(const f of FIELDS[sec]) item[f.k]=f.type==='select'?'count':(f.map?{}:(f.list?[]:''));
   state[sec][id]=item;
   renderForm();
   setTimeout(()=>{const el=document.querySelector('.card[data-sec="'+sec+'"][data-id="'+CSS.escape(id)+'"] input');if(el)el.focus();},0);
@@ -413,8 +452,19 @@ document.getElementById('form').addEventListener('input',e=>{
   const {sec,id,field}=el.dataset;
   if(!sec||!id||!field||field==='__id__') return;
   const f=(FIELDS[sec]||[]).find(x=>x.k===field);
-  state[sec][id][field]=f&&f.list?
-    el.value.split(/[,，]/).map(s=>s.trim()).filter(Boolean):el.value;
+  if(f&&f.map){
+    const m={};
+    el.value.split(/\n+/).map(x=>x.trim()).filter(Boolean).forEach(line=>{
+      const at=line.indexOf('=>');
+      if(at<0) return;
+      const key=line.slice(0,at).trim(), val=line.slice(at+2).trim();
+      if(key) m[key]=val;
+    });
+    state[sec][id][field]=m;
+  }else{
+    state[sec][id][field]=f&&f.list?
+      el.value.split(/[,，]/).map(s=>s.trim()).filter(Boolean):el.value;
+  }
   refreshPreview();
 });
 document.getElementById('form').addEventListener('change',e=>{
@@ -436,7 +486,7 @@ function loadText(text){
     for(const sec of SECTIONS){
       for(const [id,item] of Object.entries(state[sec])){
         if(!item||typeof item!=='object') delete state[sec][id];
-        else for(const f of FIELDS[sec]) if(item[f.k]==null) item[f.k]=f.list?[]:'';
+        else for(const f of FIELDS[sec]) if(item[f.k]==null) item[f.k]=f.map?{}:(f.list?[]:'');
       }
     }
     renderForm();

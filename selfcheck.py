@@ -499,11 +499,52 @@ def main():
                   if v.get("condition")]
         _sqls = [str(v.get("sql", "")) for v in _layer.time_presets.values()
                  if v.get("sql")]
-        check("prompt 选项不泄露 condition/sql 片段",
+        for _d in _layer.dimensions.values():
+            _vm = _d.get("value_map") or {}
+            if isinstance(_vm, dict):
+                _sqls.extend(str(x) for x in _vm.values() if x)
+        check("prompt 选项不泄露 condition/sql/value_map 片段",
               all(c not in _opt_text for c in _conds)
               and all(x not in _opt_text for x in _sqls))
+
+        def _compile_value(value):
+            ok, intent = _layer.validate(_json.dumps({
+                "metric": "active_count",
+                "filters": [{"dimension": "wave", "op": "=", "value": value}],
+            }, ensure_ascii=False))
+            return _layer.compile(intent) if ok else str(intent)
+
+        _mapped = _compile_value("Wave1")
+        check("value_map 展开为前缀匹配", "wave LIKE 'Wave1%'" in _mapped, _mapped)
+        check("value_map 不生成等值条件", "wave = 'Wave1'" not in _mapped, _mapped)
+        _plain = _compile_value("Wave2")
+        check("未映射值仍走精确匹配", "wave = 'Wave2'" in _plain, _plain)
+        check("value_map 不绕过白名单",
+              _layer.validate(_json.dumps({
+                  "metric": "active_count",
+                  "filters": [{"dimension": "wave", "op": "=", "value": "Wave9"}],
+              }))[0] is False)
     except Exception as e:
         check("语义层骨架端到端编译", False, str(e))
+
+    import tempfile as _tf
+    _bad_yaml = ("meta:\n  name: x\n  table: df\n"
+                 "metrics:\n  m:\n    name: M\n    condition: \"1=1\"\n"
+                 "dimensions:\n  d:\n    name: D\n    column: c\n"
+                 "    value_map: \"bad\"\n"
+                 "time_presets:\n  all:\n    name: All\n    sql: \"\"\n")
+    _fd, _bad_path = _tf.mkstemp(suffix=".yaml")
+    try:
+        os.write(_fd, _bad_yaml.encode("utf-8"))
+        os.close(_fd)
+        try:
+            _sl.load_file(_bad_path)
+            check("非法 value_map 结构被拒绝", False)
+        except _sl.SemanticError:
+            check("非法 value_map 结构被拒绝", True)
+    finally:
+        if os.path.exists(_bad_path):
+            os.remove(_bad_path)
 
     _old_i18n = ("sidebar.prompts", "prompt.template", "prompt.rules",
                  "prompt.adv_show", "prompt.adv_hide", "prompt.adv_reset",
@@ -529,6 +570,9 @@ def main():
         check("YAML 编辑器有表单与保存机制",
               "showOpenFilePicker" in _ed_src and "createWritable" in _ed_src
               and "parseYAML" in _ed_src and "dumpYAML" in _ed_src)
+        check("YAML 编辑器支持 value_map 表单与导出",
+              "map:true" in _ed_src and "indexOf('=>')" in _ed_src
+              and "k==='value_map'" in _ed_src)
 
     _cp = open(os.path.join(_PROJECT, "ui", "chat_panel.py"),
                encoding="utf-8").read()

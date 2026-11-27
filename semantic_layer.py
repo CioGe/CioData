@@ -145,6 +145,14 @@ def load_file(path: str) -> "SemanticLayer":
             raise SemanticError(f"dimensions.{did}.name 不能为空")
         if not str(d.get("column", "")).strip():
             raise SemanticError(f"dimensions.{did}.column 不能为空")
+        vm = d.get("value_map")
+        if vm is not None:
+            if not isinstance(vm, dict):
+                raise SemanticError(f"dimensions.{did}.value_map 必须是映射")
+            for key, frag in vm.items():
+                if not str(key).strip() or not isinstance(frag, str) or not frag.strip():
+                    raise SemanticError(
+                        f"dimensions.{did}.value_map 的每项都必须是 非空key: 非空SQL片段")
 
     presets = raw.get("time_presets")
     if not isinstance(presets, dict) or "all" not in presets:
@@ -336,11 +344,25 @@ class SemanticLayer:
             did = str(f.get("dimension", "")).strip()
             if did not in self.dimensions:
                 raise SemanticError(f"filters[{i}] 未知维度：{did}")
-            col = self.dimensions[did]["column"]
+            dim = self.dimensions[did]
+            col = dim["column"]
             op = str(f.get("op", "")).strip().upper()
             if op not in ALLOWED_OPS:
                 raise SemanticError(f"filters[{i}] 不支持的操作符：{op}")
-            conds.append(f"{_ident(col)} {op} {_sql_value(op, f.get('value'))}")
+            value = f.get("value")
+
+            # value_map：逻辑值 → SQL 片段（来自 YAML，管理员可信）。
+            # 只处理单值；IN / NOT IN 的多值列表仍走普通转义路径。
+            # LLM 永远看不到映射表，因此无法自己注入通配符或 SQL 片段；
+            # 展开后的整条 SQL 仍会在函数末尾过 validate_readonly_query。
+            vm = dim.get("value_map") or {}
+            mapped = None
+            if isinstance(vm, dict) and not isinstance(value, (list, tuple)):
+                mapped = vm.get(str(value))
+            if mapped is not None:
+                conds.append(f"({str(mapped).strip()})")
+            else:
+                conds.append(f"{_ident(col)} {op} {_sql_value(op, value)}")
 
         if conds:
             sql += " WHERE " + " AND ".join(conds)

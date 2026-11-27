@@ -112,6 +112,7 @@ A "🧩 Semantic Layer" button sits at the top of the AI panel. Once a YAML is l
 - **The LLM no longer writes SQL**: it only fills an intent JSON (`metric` / `filters` / `time_range` / `group_by`); SQL is 100% compiled deterministically from the YAML by code.
 - **Definitions stay private**: the model sees only names + synonyms + descriptions + allowed values; `condition`, real column names and time SQL fragments never enter the prompt.
 - **No silent mismatch**: if the user asks for a value outside the enum whitelist, the model must emit `__OUT_OF_LIST__` — validation fails immediately and falls back instead of substituting a look-alike value.
+- **Value mapping (prefix / grouping)**: a dimension can define `value_map` to map a logical value to a SQL fragment, e.g. `Wave1: wave LIKE 'Wave1%'` — asking for Wave1 then matches Wave1.1 / Wave1x. The map never enters the prompt, so the LLM cannot write wildcards itself.
 - **Matched-definition echo**: above the compiled SQL you see "Matched: metric=… · wave=… · time=…" so you can verify the system understood you.
 - **Automatic fallback**: no YAML / two failed validations / compile error → Text-to-SQL, with a "Text-to-SQL fallback mode" tag on the bubble.
 - **Remembers the path**: the loaded YAML path is stored in `settings.json` and reloaded on startup.

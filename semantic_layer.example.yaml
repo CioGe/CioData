@@ -70,6 +70,13 @@ dimensions:
       - Wave1
       - Wave2
       - Wave3
+    # 【可选】逻辑值 → SQL 片段：用户说"Wave1"时，匹配所有 Wave1 开头的实际值
+    # （如 Wave1.1 / Wave1.2 / Wave1x）。典型场景：枚举是"组名"，数据是"明细值"。
+    #   - key 必须是上面 enum_values 里的逻辑组名；LLM 仍然只填 Wave1
+    #   - value 是原始 SQL 片段，不暴露给 LLM；按数据源方言写
+    #   - 不需要前缀匹配的维度可整段删除
+    value_map:
+      Wave1: wave LIKE 'Wave1%'
 
   region:
     name: 地区
