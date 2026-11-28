@@ -752,6 +752,12 @@ def _next_id():
     return f"{int(pd.Timestamp.now().timestamp() * 1000) % 10 ** 8}{_ID_COUNTER[0]}"
 
 
+_CHART_TYPE_LABEL = {
+    "zh": {"bar": "柱状图", "line": "折线图", "pie": "饼图", "scatter": "散点图"},
+    "en": {"bar": "Bar", "line": "Line", "pie": "Pie", "scatter": "Scatter"},
+}
+
+
 def tile_title(tile, lang="zh"):
     spec = tile.get("spec") or {}
     label = str(spec.get("label", "") or "").strip()
@@ -761,7 +767,10 @@ def tile_title(tile, lang="zh"):
     if kind == TILE_CHART:
         v = (spec.get("values") or [{}])[0]
         col = str(v.get("column", "") or "")
-        return f"{spec.get('ctype', 'bar')} · {col}" if col else ("chart" if lang == "en" else "图表")
+        ctype = str(spec.get("ctype", "bar"))
+        # 用可读的类型名（柱状图 / 折线图…），而不是内部标识 bar / line
+        tname = _CHART_TYPE_LABEL.get(lang, _CHART_TYPE_LABEL["zh"]).get(ctype, ctype)
+        return f"{tname} · {col}" if col else tname
     if kind == TILE_PIVOT:
         cols = spec.get("rows") or []
         return " · ".join(str(c) for c in cols) if cols else ("pivot" if lang == "en" else "透视表")

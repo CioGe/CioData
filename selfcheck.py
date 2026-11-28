@@ -894,6 +894,98 @@ def main():
     check("settings 有展示页默认键",
           '"last_page"' in _st and '"dashboard_layout"' in _st)
 
+    # ---------- 11. 展示页导出 PPT ----------
+    print("\n[11] 展示页导出 PPT（原生对象，不是一张大图）")
+    import tempfile as _tf2
+    import pptx_export as _px
+
+    check("pptx 依赖可导入", _px.available(), "缺少 python-pptx，导出按钮会提示安装")
+    check("导出文件名带 .pptx 后缀", _px.default_filename().endswith(".pptx"),
+          _px.default_filename())
+
+    _ok_e, _msg_e = _px.export_deck(
+        os.path.join(_tf2.gettempdir(), "_ciodata_empty.pptx"), {"tiles": []}, ddf, "zh")
+    check("空画布拒绝导出", _ok_e is False and _msg_e == "empty", _msg_e)
+
+    if _px.available():
+        _tdir = _tf2.mkdtemp(prefix="_ciodata_pptx_")
+        try:
+            _out = os.path.join(_tdir, "deck.pptx")
+            _lay = {"tiles": [
+                _db.make_tile(_db.TILE_VALUE, {"kind": "abs", "label": "总销售额",
+                                               "column": "销售额", "agg": "sum"},
+                              0, 0, 13, 4),
+                _db.make_tile(_db.TILE_CHART, {"ctype": "bar", "axis": "渠道",
+                                               "values": [{"column": "销售额", "agg": "sum"}]},
+                              0, 4, 20, 9),
+                _db.make_tile(_db.TILE_PIVOT, {"rows": ["城市"],
+                                               "values": [{"column": "销售额", "agg": "sum"}]},
+                              20, 4, 20, 15),
+            ]}
+            _ok, _msg = _px.export_deck(_out, _lay, ddf, "zh")
+            check("导出成功并落盘", _ok and os.path.isfile(_out), _msg)
+
+            from pptx import Presentation as _Prs
+            _prs = _Prs(_out)
+            check("导出只有一页", len(_prs.slides) == 1, len(_prs.slides))
+            check("导出是 16:9",
+                  abs(_prs.slide_width / _prs.slide_height - 16 / 9) < 0.01,
+                  _prs.slide_width / _prs.slide_height)
+
+            _shapes = list(_prs.slides[0].shapes)
+            check("含原生图表对象",
+                  any(getattr(s, "has_chart", False) for s in _shapes))
+            check("含原生表格对象",
+                  any(getattr(s, "has_table", False) for s in _shapes))
+            check("含文本框（KPI）",
+                  any(s.has_text_frame and s.text_frame.text.strip() for s in _shapes))
+            # 关键：整页不能是「拍一张图贴上去」，所以不允许出现图片对象
+            check("不含图片对象（不是截图）",
+                  not any(str(s.shape_type) == "PICTURE" for s in _shapes),
+                  [str(s.shape_type).split()[0] for s in _shapes])
+
+            _W, _H = _prs.slide_width, _prs.slide_height
+            _out_of_page = [s for s in _shapes if s.left is not None and (
+                s.left < -1000 or s.top < -1000
+                or s.left + s.width > _W + 1000 or s.top + s.height > _H + 1000)]
+            check("所有形状都在页面内", not _out_of_page, len(_out_of_page))
+
+            _ch = [s for s in _shapes if getattr(s, "has_chart", False)][0]
+            check("图表带数据系列", len(_ch.chart.plots[0].series) >= 1,
+                  len(_ch.chart.plots[0].series))
+
+            _tb = [s for s in _shapes if getattr(s, "has_table", False)][0]
+            check("表格含表头与数据行",
+                  len(_tb.table.rows) >= 2 and len(_tb.table.columns) == 2,
+                  (len(_tb.table.rows), len(_tb.table.columns)))
+
+            # 超长透视表必须按可用高度截断，否则 PowerPoint 里会撑出卡片
+            _big = pd.DataFrame({"城市": ["城市%03d" % i for i in range(200)],
+                                 "销售额": [float(i) for i in range(200)]})
+            _out2 = os.path.join(_tdir, "big.pptx")
+            _px.export_deck(_out2, {"tiles": [
+                _db.make_tile(_db.TILE_PIVOT, {"rows": ["城市"],
+                                               "values": [{"column": "销售额", "agg": "sum"}]},
+                              0, 0, 14, 9)]}, _big, "zh")
+            _t2 = [s for s in _Prs(_out2).slides[0].shapes
+                   if getattr(s, "has_table", False)][0].table
+            check("超长透视表被截断", len(_t2.rows) < 200, len(_t2.rows))
+            check("截断行有省略号提示", _t2.cell(len(_t2.rows) - 1, 0).text == "…",
+                  _t2.cell(len(_t2.rows) - 1, 0).text)
+        finally:
+            try:
+                import shutil as _sh
+                _sh.rmtree(_tdir, ignore_errors=True)
+            except Exception:
+                pass
+
+    check("导出 UI 入口与 i18n 齐全",
+          all(k in zh_keys and k in en_keys for k in (
+              "dash.export_pptx", "dash.export_dialog", "dash.export_working",
+              "dash.export_done", "dash.export_empty", "dash.export_failed",
+              "dash.export_need_dep", "dash.export_locked")))
+    check("展示页有导出入口", "def _export_pptx" in _dp_src and "dash.export_pptx" in _dp_src)
+
     print("\n" + "=" * 56)
     if _FAIL == 0:
         print(f"ALL PASSED ✅  ({_PASS} 项通过)")

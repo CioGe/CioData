@@ -13,8 +13,9 @@
 
 from __future__ import annotations
 
+import os
 import tkinter as tk
-from tkinter import ttk
+from tkinter import ttk, filedialog
 
 import customtkinter as ctk
 
@@ -71,6 +72,11 @@ class DashboardPage(ctk.CTkFrame):
         self.clear_btn = SubtleButton(bar, text=i18n.t("dash.clear"),
                                       command=self._clear, height=28, width=70)
         self.clear_btn.pack(side="right", padx=(0, 12), pady=8)
+
+        self.export_btn = SubtleButton(bar, text=i18n.t("dash.export_pptx"),
+                                       command=self._export_pptx,
+                                       height=28, width=96)
+        self.export_btn.pack(side="right", padx=(0, 6), pady=8)
 
         self.grid_var = ctk.BooleanVar(value=True)
         self.grid_switch = ctk.CTkCheckBox(
@@ -194,6 +200,51 @@ class DashboardPage(ctk.CTkFrame):
             if not c["numeric"] and 0 < c["nunique"] <= 20:
                 return c["name"]
         return ""
+
+    # ---------- 导出 ----------
+    def _status(self, text):
+        if self._on_status:
+            self._on_status(text)
+
+    def _export_pptx(self):
+        """把当前画布导成一页 16:9 的 .pptx（每个卡片都是原生对象，不是截图）。"""
+        if not self.canvas.tiles:
+            self._status(i18n.t("dash.export_empty"))
+            return
+        if self._df is None or len(self._df.columns) == 0:
+            self._status(i18n.t("dash.no_data"))
+            return
+
+        import pptx_export as PX
+        if not PX.available():
+            self._status(i18n.t("dash.export_need_dep", cmd=PX.install_hint()))
+            return
+
+        path = filedialog.asksaveasfilename(
+            parent=self, title=i18n.t("dash.export_dialog"),
+            defaultextension=".pptx", initialfile=PX.default_filename(),
+            filetypes=[("PowerPoint", "*.pptx")])
+        if not path:
+            return
+
+        self._status(i18n.t("dash.export_working"))
+        try:
+            ok, msg = PX.export_deck(path, self.get_layout(), self._df,
+                                     lang=i18n.current())
+        except Exception as e:
+            ok, msg = False, str(e)
+
+        if ok:
+            self._status(i18n.t("dash.export_done", name=os.path.basename(msg)))
+            return
+        if msg == "permission_denied":
+            self._status(i18n.t("dash.export_locked"))
+        elif msg == "empty":
+            self._status(i18n.t("dash.export_empty"))
+        elif msg == "missing_dependency":
+            self._status(i18n.t("dash.export_need_dep", cmd=PX.install_hint()))
+        else:
+            self._status(i18n.t("dash.export_failed", err=msg))
 
     # ---------- 其它 ----------
     def _toggle_grid(self):

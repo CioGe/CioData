@@ -40,7 +40,7 @@ git clone <your-fork-or-this-repo>
 cd CioData
 python launcher.py             # auto-creates .venv, installs deps (mirror fallback), then runs
 # or: double-click run.bat (Windows)
-python selfcheck.py            # core self-checks (231 items)
+python selfcheck.py            # core self-checks (248 items)
 ```
 
 `launcher.py` uses your **system Python** (3.9–3.12 recommended; 3.12 best for `customtkinter`), creates a local `.venv`, installs `requirements.txt` with mirror fallback, and starts the app.
@@ -110,6 +110,8 @@ Every column offered in those dialogs is **exactly what the Data page is showing
 **Layout persistence.** Tile positions, sizes and configs (plain JSON, no UI objects) live in `settings.json` → `dashboard_layout` and come back on restart. Switching language or theme snapshots and restores the layout too.
 
 **The chart button on the Data page is gone**: the `📊 Chart` button above the results table and its whole callback chain have been removed. Charting now happens on the Dashboard only.
+
+**One-click PPT export.** `⤓ Export PPT` in the toolbar turns the whole canvas into **a single 16:9 `.pptx` slide**. Every tile becomes a **native PowerPoint object** — KPIs are text boxes, pivots are real tables, charts are real charts (right-click → *Edit Data* still works). It is **not a screenshot pasted onto the slide**, so each card, each label and each bar can be selected, retyped and recoloured individually. Pivot tables that would overflow their card are truncated to the available height with a trailing `…`. If the target file is already open in PowerPoint you get a friendly "close it and retry" message.
 
 Numbers over 10,000 are abbreviated (1.2K / 1.2M / 1.3B in English, 1.2万 / 1.3亿 in Chinese); large scatter data is evenly sampled with the sample size shown in the hint bar.
 
@@ -224,7 +226,7 @@ CioData/
 │   ├── sql_editor.py    # line-numbered highlighted editor
 │   ├── data_table.py    # paginated sortable table
 │   └── ...
-├── selfcheck.py         # core self-checks (231 items)
+├── selfcheck.py         # core self-checks (248 items)
 ├── generate_sample.py   # Chinese sample-data generator
 ├── generate_sample_en.py# English sample-data generator
 ├── assets/              # icon (icon.png / icon.ico)

@@ -40,7 +40,7 @@ git clone <your-fork-or-this-repo>
 cd CioData
 python launcher.py             # 自动创建 .venv、装依赖（多镜像回退）后启动
 # 或直接双击 run.bat（Windows）
-python selfcheck.py            # 核心逻辑自检（231 项）
+python selfcheck.py            # 核心逻辑自检（248 项）
 ```
 
 `launcher.py` 使用**本机 Python**（推荐 3.12；3.9–3.12 均可，`customtkinter` 在 3.12 上最稳），自动创建本地 `.venv`、按 `requirements.txt` 安装依赖（清华/阿里/官方镜像自动回退），然后启动应用。
@@ -108,6 +108,8 @@ python selfcheck.py            # 核心逻辑自检（231 项）
 - **不会画出坏图**：散点图需要数值轴，选到文本列会明确报错；饼图只取第一个系列，并在提示里说明
 
 **布局持久化**：所有组件的位置、尺寸、配置（纯 JSON，不含任何界面对象）存在 `settings.json` 的 `dashboard_layout`，关掉再开原样恢复。语言切换或主题切换重建界面时也会先快照再还原。
+
+**一键导出 PPT**：顶栏 `⤓ 导出 PPT` 把整张画布导成**一页 16:9 的 `.pptx`**。三类组件都落成 PowerPoint **原生对象**——数值卡是文本框、透视表是原生表格、图表是原生图表（右键「编辑数据」还能改数据），**不是一张截图糊上去**，所以在 PPT 里每个卡片、每段文字、每根柱子都能单独选中、改字、改色。透视表行数超出卡片高度时按可用空间截断（末行显示 `…`），不会把表格撑出卡片。目标文件正被 PowerPoint 打开时会提示先关闭再导出。
 
 **数据处理页的出图入口已下线**：结果表格上方的 `📊 出图` 按钮及其整条回调链路已移除，出图统一在展示页做。
 
@@ -225,7 +227,7 @@ CioData/
 │   ├── sql_editor.py    # 行号 + 高亮编辑器
 │   ├── data_table.py    # 分页排序表格
 │   └── ...
-├── selfcheck.py         # 自检（231 项）
+├── selfcheck.py         # 自检（248 项）
 ├── generate_sample.py   # 中文示例数据生成
 ├── generate_sample_en.py# 英文示例数据生成
 ├── assets/              # 图标（icon.png / icon.ico）
