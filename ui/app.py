@@ -160,6 +160,9 @@ class App(ctk.CTk):
         host = ctk.CTkFrame(self, fg_color=T.BG, corner_radius=0)
         host.pack(fill="both", expand=True)
         self._page_host = host
+        # 语言切换重建时销毁的必须是这个外层容器：两页都是它的子控件，
+        # 只销毁 _data_body 会把 _dash_body 留在界面上（切语言后出现两套 UI）。
+        self._body = host
 
         # 两页常驻、用 place 叠放，切换只 lift：数据页控件不销毁，
         # 表格页码、SQL 文本、字段勾选全部原样保留，切换零成本。
@@ -228,7 +231,6 @@ class App(ctk.CTk):
         )
         self.chat.grid(row=1, column=0, sticky="nsew", padx=8, pady=(4, 8))
         self.chat.grid_propagate(False)
-        self._body = body
 
         self._build_dashboard()
         self._apply_page()

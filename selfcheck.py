@@ -885,6 +885,9 @@ def main():
           all(x in app_src for x in ("_switch_page", "_apply_page", ".lift()")))
     check("App 持久化当前页", '"last_page"' in app_src or "'last_page'" in app_src)
     check("App 持久化画布布局", "dashboard_layout" in app_src)
+    # 语言切换靠销毁三块容器重建。两页都挂在 host 下，销毁的必须是 host 本身，
+    # 否则只销毁 _data_body 会把 _dash_body 留在界面上（切完语言出现两套 UI）。
+    check("App 重建时销毁的是页面宿主容器", "self._body = host" in app_src)
     _dt_src = open(os.path.join(_PROJECT, "ui", "data_table.py"), encoding="utf-8").read()
     check("数据处理页已移除出图入口",
           "chart_btn" not in _dt_src and "on_chart" not in _dt_src)
