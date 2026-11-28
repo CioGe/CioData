@@ -18,7 +18,7 @@
 
 ---
 
-CioData is a **local-first** desktop tool (Python + CustomTkinter + Tkinter). Load Excel / CSV / Databricks data, ask in plain language, and an LLM turns it into SQL that runs locally — paginated results, one-click CSV export, and one-click charts. Strictly read-only: your source data is never modified.
+CioData is a **local-first** desktop tool (Python + CustomTkinter + Tkinter). Load Excel / CSV / Databricks data, ask in plain language, and an LLM turns it into SQL that runs locally — paginated results, one-click CSV export, and a draggable dashboard canvas for charts, pivot tables and KPIs. Strictly read-only: your source data is never modified.
 
 ---
 
@@ -40,7 +40,7 @@ git clone <your-fork-or-this-repo>
 cd CioData
 python launcher.py             # auto-creates .venv, installs deps (mirror fallback), then runs
 # or: double-click run.bat (Windows)
-python selfcheck.py            # core self-checks (140 items)
+python selfcheck.py            # core self-checks (230 items)
 ```
 
 `launcher.py` uses your **system Python** (3.9–3.12 recommended; 3.12 best for `customtkinter`), creates a local `.venv`, installs `requirements.txt` with mirror fallback, and starts the app.
@@ -56,7 +56,7 @@ To connect Databricks on the source build, double-click **`install_databricks.ba
 | 📁 Data Source | Local Excel(.xlsx/.xls)/CSV; Databricks SQL (built-in in portable, installable for source) |
 | 📝 SQL Editor | Line numbers + keyword highlighting, Ctrl+Enter to run, SQLite dialect |
 | 📋 Results Table | Pagination / click header to sort / double-click a cell to copy / one-click CSV export (UTF-8 BOM) |
-| 📊 **Charts** | One click from the results toolbar: pie / bar / line / scatter, smart defaults, live-follows data changes, PNG export |
+| 📊 **Dashboard** | Switch to a 16:9 canvas: drag chart / pivot / KPI tiles anywhere, snap to grid, resize freely; layout follows the window and persists |
 | 🤖 AI Chat | Natural language → SQL, one-click "Adopt & Run" or "Adopt only" |
 | 🧩 **SQL Snippet Storage** | **10 slots by default** on the top-right (adjustable 1–50): name display + edit popup + adopt into editor |
 | 🧠 AI Backend | OpenAI-compatible API / local Ollama / Dify, three isolated backends |
@@ -77,21 +77,41 @@ The top-right panel offers **10 snippet slots** by default to stash frequently-u
 
 Persisted in `settings.json` → `sql_snippets` / `sql_snippet_slots`; survives restarts.
 
-### New: One-Click Charts
+### New: Dashboard Page (v3.5)
 
-The `📊 Chart` button sits next to **Export CSV** above the results table. It plots exactly what you see: rows already filtered by your SQL (all rows, not just the current page), columns already toggled in the left sidebar.
+The `📊 Dashboard` / `← Data` toggle at the top-left of the title bar is a single button: click it to switch between the two pages. The original page is now called the **Data page** (fetch the data); the new one is the **Dashboard** (look at it).
 
-- **Four types**: pie / bar / line / scatter — switch with one click
-- **Smart defaults**: date + number → line, low-cardinality category + number → bar (top 10), two numbers → scatter, single category + number → pie
-- **Adjustable**: X / Y axis, aggregation (sum / average / count / max / none), sort order, Top N, value labels
-- **Live follow**: re-run SQL or toggle a sidebar column and the open chart redraws itself; if the selected column disappears it falls back to a fresh smart default
-- **Export**: save the current chart as PNG (200 dpi) for reports or slides
-- **Remembers your setup**: type / axes / aggregation / Top N / labels persist across sessions (`settings.json` → `chart_prefs`); falls back to smart defaults if those columns disappear
-- **Resizable**: the chart re-flows when you resize the window
-- **Fits the screen**: the window sizes itself for the current display scaling and is clamped to the screen, so 125% / 150% setups never cut the chart off
-- **Never flips to an impossible chart**: scatter needs two numeric columns — otherwise you get a hint and stay on the current type; the axis dropdowns only list columns that actually work
+**Switching never loses state.** Both pages stay alive in memory; switching only raises the one you want to see. Switch back and your SQL text, result table, column selections, page number and AI conversation are all exactly where you left them — and CioData remembers which page you were on, so a restart lands you back there.
 
-Numbers over 10,000 are abbreviated (10K / 1.2M in English, 1.2万 / 1.3亿 in Chinese); large scatters are evenly sampled with the sample size shown in the hint bar.
+**The canvas** is locked to 16:9 and scales proportionally, centred, so resizing the window never distorts it. It is divided into **40 × 22 = 880 cells** (mid-range of the 500–1000 sweet spot: fine enough to place things precisely, cheap enough to stay smooth). The `Show grid` checkbox toggles the dashed lines; uncheck it for a clean whiteboard.
+
+**Three kinds of tiles**, each inserted from the toolbar:
+
+| Tile | Interaction |
+|------|------|
+| `+ Chart` | Pick a type, then a PivotChart-style configurator: Axis / Legend / Value (each column with its own aggregation) / Filters / sort / Top N |
+| `+ Table` | A PivotTable-style configurator: row fields (multi-select) / column field / multiple measures with multiple aggregations / Filters / totals on or off |
+| `+ Value` | Absolute number or percentage (a `÷` between two independently configured sides); aggregation is sum / average / max / min / count, with an optional filter |
+
+Every column offered in those dialogs is **exactly what the Data page is showing right now** (SQL result ∩ sidebar selection) and updates live. Uncheck a column on the Data page and it disappears from the dialogs, while existing tiles report "column missing" instead of crashing.
+
+**Drag and resize.** Drag anywhere on a tile's title bar to move it, drag the `◢` handle at the bottom-right to resize. Drop positions **snap to the grid**, so tiles never sit half a cell off. A tile's grid coordinates are the single source of truth; rendering multiplies them by the current scale, which is why layout stays aligned at any window size. Double-click a title to reconfigure, click `✕` to delete.
+
+**Value tile filter semantics:** comparison operators (equals / greater than / greater-or-equal / less than / less-or-equal / not equal) **filter rows first, then aggregate** — they do not merely count rows. "Sum of sales where sales > 200" selects the rows above 200, then sums their sales. With the count aggregation you can switch to text matching instead: exact match / contains / does not contain. In percentage mode a zero denominator is reported as an error rather than silently drawn as 100%.
+
+**Chart capabilities** (everything the old one-click chart did, now inside the canvas):
+
+- **Four types**: bar / line / pie / scatter
+- **Multiple measures, multiple aggregations**: several Values per chart, each with its own aggregation
+- **Sort / Top N / Filters**: ascending or descending by value, top N only, stackable dimension filters
+- **Legend grouping**: pick a Legend column and the chart splits into series automatically
+- **Never draws a broken chart**: scatter requires numeric axes and says so when you pick a text column; pie uses only the first series and mentions it in the hint
+
+**Layout persistence.** Tile positions, sizes and configs (plain JSON, no UI objects) live in `settings.json` → `dashboard_layout` and come back on restart. Switching language or theme snapshots and restores the layout too.
+
+**The chart button on the Data page is gone**: the `📊 Chart` button above the results table and its whole callback chain have been removed. Charting now happens on the Dashboard only.
+
+Numbers over 10,000 are abbreviated (1.2K / 1.2M / 1.3B in English, 1.2万 / 1.3亿 in Chinese); large scatter data is evenly sampled with the sample size shown in the hint bar.
 
 ### New: Session Restore
 
@@ -186,23 +206,25 @@ CioData/
 ├── settings.py          # settings.json persistence
 ├── session.py           # session snapshot validation / source probe / re-read
 ├── semantic_layer.py    # YAML load / intent validation / deterministic SQL compile
-├── i18n.py              # zh/en UI strings (231 fully-paired keys)
+├── i18n.py              # zh/en UI strings (323 fully-paired keys)
 ├── data_loader.py       # Excel/CSV/Databricks loading
 ├── sql_engine.py        # in-memory SQLite engine + read-only checks + timeout
 ├── charting.py          # chart engine: column profiling, smart defaults, Figure building
+├── dashboard.py         # dashboard logic: grid snapping / KPI / pivot / chart series (UI-free)
 ├── llm_client.py        # OpenAI-compatible / Dify client + Ollama model scan
 ├── ui/                  # CustomTkinter UI
-│   ├── app.py           # main window (language-switch rebuild, session restore, window icon)
+│   ├── app.py           # main window (two-page switch, language-switch rebuild, session restore)
 │   ├── sidebar.py       # left config panel
 │   ├── workspace.py     # SQL editor + results table
-│   ├── chart_window.py  # chart popup (single instance, follows data changes)
+│   ├── dashboard_page.py    # dashboard: 16:9 canvas + dashed grid + drag/resize + tile host
+│   ├── dashboard_dialogs.py # dashboard dialogs: chart / pivot / value / multi-pick
 │   ├── chat_panel.py    # AI chat + semantic entry + chat/log tabs
 │   ├── run_log_view.py  # collapsible run-log cards
 │   ├── sql_snippets.py  # SQL snippet storage (10 slots by default, adjustable)
 │   ├── sql_editor.py    # line-numbered highlighted editor
 │   ├── data_table.py    # paginated sortable table
 │   └── ...
-├── selfcheck.py         # core self-checks (140 items)
+├── selfcheck.py         # core self-checks (230 items)
 ├── generate_sample.py   # Chinese sample-data generator
 ├── generate_sample_en.py# English sample-data generator
 ├── assets/              # icon (icon.png / icon.ico)

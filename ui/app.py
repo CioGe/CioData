@@ -76,7 +76,12 @@ class App(ctk.CTk):
         self.chat_log = []         # 聊天面板渲染日志（语言切换后重放）
         self._last_checked = None  # 最近一次字段勾选状态
         self._last_status = ""     # 状态栏最近文案
-        self._chart_win = None     # 图表弹窗（单例）
+        # ---------- 页面：data（数据处理页）/ dashboard（数据展示页） ----------
+        self.page = str(self.settings.get("last_page", "data") or "data")
+        if self.page not in ("data", "dashboard"):
+            self.page = "data"
+        self._dashboard_layout = self.settings.get("dashboard_layout", {}) or {}
+        self.dashboard = None      # DashboardPage（_build_body 中创建）
         # 语义层：YAML 定义口径 → LLM 只填槽位 → 代码确定性编译 SQL
         self.semantic = None           # semantic_layer.SemanticLayer 实例
         self.semantic_path = ""        # 当前 YAML 路径
@@ -120,13 +125,18 @@ class App(ctk.CTk):
             self.after(350, self._try_restore_session)
     # ==================== 布局 ====================
     def _build_titlebar(self):
-        # 工具条：OS 标题栏已有应用名，这里只放数据源 chip / 语言 / 主题等功能件
+        # 工具条：OS 标题栏已有应用名，这里只放数据源 chip / 页面切换 / 语言 / 主题
         bar = ctk.CTkFrame(self, fg_color=T.SURFACE, height=T.TITLEBAR_H, corner_radius=0)
         bar.pack(fill="x")
         bar.pack_propagate(False)
         self.source_chip = ctk.CTkLabel(bar, text="", font=self._fonts.small,
                                         text_color=T.TEXT_2, fg_color=T.SURFACE_2,
                                         corner_radius=12, padx=10, pady=2)
+        # 页面切换：同一按钮，文案随当前页变化
+        self.page_btn = GhostButton(bar, text="", command=self._switch_page,
+                                    width=132, height=28)
+        self.page_btn.pack(side="left", padx=(16, 0))
+        self._refresh_page_btn()
         # 空文字不 pack：空 chip 带底色会像一块浅色残影
         self.lang_btn = GhostButton(bar, text=i18n.t("titlebar.lang_btn"),
                                     command=self._switch_language, width=52, height=28)
@@ -147,8 +157,18 @@ class App(ctk.CTk):
             self.source_chip.pack(side="left", padx=(16, 0))
 
     def _build_body(self):
-        body = ctk.CTkFrame(self, fg_color=T.BG, corner_radius=0)
-        body.pack(fill="both", expand=True)
+        host = ctk.CTkFrame(self, fg_color=T.BG, corner_radius=0)
+        host.pack(fill="both", expand=True)
+        self._page_host = host
+
+        # 两页常驻、用 place 叠放，切换只 lift：数据页控件不销毁，
+        # 表格页码、SQL 文本、字段勾选全部原样保留，切换零成本。
+        self._data_body = ctk.CTkFrame(host, fg_color=T.BG, corner_radius=0)
+        self._dash_body = ctk.CTkFrame(host, fg_color=T.BG, corner_radius=0)
+        for w in (self._data_body, self._dash_body):
+            w.place(x=0, y=0, relwidth=1, relheight=1)
+
+        body = self._data_body
 
         # 用 grid 而不是 pack：pack 的 expand=True 会让 workspace 抢占
         # 后声明的 chat 面板，加载数据后表格变宽就把 AI 对话框盖掉。
@@ -175,8 +195,6 @@ class App(ctk.CTk):
         self.workspace = Workspace(body, callbacks={
             "on_run": self._run_sql,
             "on_export": self._export_csv,
-            "on_chart": self._open_chart,
-            "on_chart_data": self._chart_data_changed,
             "on_reset_sql": self._reset_view,
             "on_page_size": self._on_page_size,
         })
@@ -212,6 +230,76 @@ class App(ctk.CTk):
         self.chat.grid_propagate(False)
         self._body = body
 
+        self._build_dashboard()
+        self._apply_page()
+
+    # ==================== 数据展示页 ====================
+    def _build_dashboard(self):
+        from .dashboard_page import DashboardPage
+        self.dashboard = DashboardPage(
+            self._dash_body,
+            on_change=self._on_dashboard_change,
+            on_status=self._set_status,
+        )
+        self.dashboard.pack(fill="both", expand=True)
+        if self._dashboard_layout:
+            self.dashboard.load_layout(self._dashboard_layout)
+        if self.result_df is not None:
+            self.dashboard.set_data(self._current_view())
+
+    def _current_view(self):
+        """数据处理页当前视图：SQL 结果再经左侧字段勾选。展示页的唯一数据源。"""
+        if self.result_df is None:
+            return None
+        try:
+            return apply_column_visibility(self.result_df,
+                                           self.sidebar.get_visible_columns())
+        except Exception:
+            return self.result_df
+
+    def _notify_dashboard(self, df=None):
+        if getattr(self, "dashboard", None) is None:
+            return
+        try:
+            self.dashboard.set_data(df if df is not None else self._current_view())
+        except Exception:
+            pass
+
+    def _on_dashboard_change(self, layout):
+        self._dashboard_layout = layout
+
+    def _refresh_page_btn(self):
+        if not hasattr(self, "page_btn"):
+            return
+        key = "titlebar.to_data" if self.page == "dashboard" else "titlebar.to_dashboard"
+        try:
+            self.page_btn.configure(text=i18n.t(key))
+        except Exception:
+            pass
+
+    def _apply_page(self):
+        """切换可见页：只 lift，不销毁，数据页状态零丢失。"""
+        if not hasattr(self, "_data_body"):
+            return
+        target = self._dash_body if self.page == "dashboard" else self._data_body
+        try:
+            target.lift()
+        except Exception:
+            pass
+        self._refresh_page_btn()
+        if self.page == "dashboard" and self.dashboard is not None:
+            self.dashboard.set_data(self._current_view())
+            # 页面刚显示时 canvas 尺寸才是真实值，补一次布局
+            self.dashboard.canvas.after(60, self.dashboard.canvas.relayout)
+
+    def _switch_page(self):
+        self.page = "dashboard" if self.page == "data" else "data"
+        self._apply_page()
+        self.settings.set("last_page", self.page)
+        self.settings.save()
+        self._set_status(i18n.t("status.page_dashboard" if self.page == "dashboard"
+                                else "status.page_data"))
+
     def _build_statusbar(self):
         bar = ctk.CTkFrame(self, fg_color=T.SURFACE, height=T.STATUSBAR_H, corner_radius=0)
         bar.pack(fill="x", side="bottom")
@@ -236,13 +324,17 @@ class App(ctk.CTk):
         self._rebuild_ui()
 
     def _rebuild_ui(self):
-        """销毁并重建三区布局，从 App 状态完整恢复（数据/SQL/聊天/来源信息）。"""
+        """销毁并重建布局，从 App 状态完整恢复（数据/SQL/聊天/来源/展示页布局）。"""
         # 1. 快照
         sql_text = self.workspace.get_sql() if hasattr(self, "workspace") else config.DEFAULT_SQL
         chat_tab = self.chat.get_tab() if hasattr(self, "chat") else "chat"
-        # 图表弹窗是独立 Toplevel，界面重建后它的文案会全部过期，先关掉
-        self._close_chart()
-        # 2. 销毁
+        # 展示页的组件配置与位置都存内存，重建后原样还回去
+        if getattr(self, "dashboard", None) is not None:
+            try:
+                self._dashboard_layout = self.dashboard.get_layout()
+            except Exception:
+                pass
+        # 2. 销毁（_data_body / _dash_body 挂在 _body 下，一起销毁）
         for attr in ("_titlebar", "_body", "_statusbar"):
             w = getattr(self, attr, None)
             if w is not None:
@@ -250,6 +342,7 @@ class App(ctk.CTk):
                     w.destroy()
                 except Exception:
                     pass
+        self.dashboard = None
         # 3. 重建
         self.title(f"{i18n.t('app.title')} · {i18n.t('app.subtitle')}")
         self._build_titlebar()
@@ -415,6 +508,7 @@ class App(ctk.CTk):
         self.workspace.show_msg(i18n.t("msg.loaded_ok", rows=f"{len(df):,}", cols=len(df.columns)), "ok")
         self._set_status(i18n.t("status.loaded", name=source_name,
                                 rows=f"{len(df):,}", cols=len(df.columns)))
+        self._notify_dashboard()
         self.chat.reset()
 
     # ==================== SQL 执行 ====================
@@ -443,7 +537,7 @@ class App(ctk.CTk):
             view = apply_column_visibility(result, checked)
             self.workspace.set_data(view,
                                     page_size=self.settings.get("page_size", config.DEFAULT_PAGE_SIZE))
-            self._chart_data_changed(view)
+            self._notify_dashboard(view)
             self.workspace.show_msg(i18n.t("msg.sql_ok", rows=f"{len(result):,}",
                                            cols=len(result.columns)), "ok")
             self._set_status(i18n.t("status.sql_ok", rows=f"{len(result):,}",
@@ -472,7 +566,7 @@ class App(ctk.CTk):
         view = apply_column_visibility(self.result_df, self.sidebar.get_visible_columns())
         self.workspace.set_data(view,
                                 page_size=self.settings.get("page_size", config.DEFAULT_PAGE_SIZE))
-        self._chart_data_changed(view)
+        self._notify_dashboard(view)
         self._set_status(i18n.t("status.view_reset"))
 
     def _on_columns_changed(self, cols):
@@ -483,7 +577,7 @@ class App(ctk.CTk):
         self.workspace.set_data(view,
                                 page_size=self.settings.get("page_size", config.DEFAULT_PAGE_SIZE),
                                 keep_page=True)
-        self._chart_data_changed(view)
+        self._notify_dashboard(view)
 
     def _on_page_size(self, n):
         self.settings.set("page_size", n)
@@ -515,63 +609,8 @@ class App(ctk.CTk):
         self.tasks.run(i18n.t("task.export"), work, on_success=on_success, on_error=on_error)
 
     # ==================== 图表 ====================
-    def _open_chart(self, df):
-        """打开（或唤醒）图表窗口。单例：重复点击只刷新，不叠窗口。"""
-        if df is None or len(df) == 0 or not len(df.columns):
-            self.workspace.show_msg(i18n.t("chart.no_data"), "warn")
-            return
-
-        # 延迟导入：matplotlib 缺失时只有图表功能不可用，主程序照常启动
-        try:
-            from .chart_window import ChartWindow
-        except Exception as e:
-            self.workspace.show_msg(
-                i18n.t("chart.need_matplotlib", err=e), "error")
-            return
-
-        win = self._chart_win
-        if win is not None:
-            try:
-                if win.winfo_exists():
-                    win.on_data_changed(df)
-                    win.deiconify()
-                    win.lift()
-                    win.focus_force()
-                    return
-            except Exception:
-                pass
-            self._chart_win = None
-
-        try:
-            self._chart_win = ChartWindow(self, df, settings=self.settings,
-                                          on_closed=self._on_chart_closed)
-            self._set_status(i18n.t("status.chart_open", rows=f"{len(df):,}"))
-        except Exception as e:
-            self._chart_win = None
-            self.workspace.show_msg(i18n.t("chart.err.build", err=e), "error")
-
-    def _on_chart_closed(self):
-        self._chart_win = None
-
-    def _chart_data_changed(self, df):
-        """数据视图变化 → 让已打开的图表跟随（未打开则零开销）。"""
-        win = self._chart_win
-        if win is None:
-            return
-        try:
-            if win.winfo_exists():
-                win.on_data_changed(df)
-        except Exception:
-            self._chart_win = None
-
-    def _close_chart(self):
-        win = self._chart_win
-        self._chart_win = None
-        if win is not None:
-            try:
-                win.close()
-            except Exception:
-                pass
+    # 数据处理页不再提供「一键出图」入口：图表统一在数据展示页插入，
+    # 由 DashboardPage 的 ChartTile 负责渲染（charting.py 作为绘图能力保留）。
 
     # ==================== 语义层 ====================
     def _restore_semantic(self):
@@ -882,12 +921,12 @@ class App(ctk.CTk):
                 self.workspace.apply_theme()
         except Exception:
             pass
-        # 图表不跟随 appearance mode，需显式重绘
-        if self._chart_win is not None:
+        # 展示页的网格与图表不跟随 appearance mode，需显式重绘
+        if getattr(self, "dashboard", None) is not None:
             try:
-                self._chart_win.on_theme_changed()
+                self.dashboard.apply_theme()
             except Exception:
-                self._chart_win = None
+                pass
 
     # ==================== 异常处理 ====================
     # 无害的“widget 已销毁”类错误：界面重建/关闭后残留的 after 回调触发，
@@ -1099,8 +1138,11 @@ class App(ctk.CTk):
         try:
             self.settings.set("window_geometry", self.geometry())
             self.settings.set("session", self._session_snapshot())
+            self.settings.set("last_page", self.page)
+            if getattr(self, "dashboard", None) is not None:
+                self._dashboard_layout = self.dashboard.get_layout()
+            self.settings.set("dashboard_layout", self._dashboard_layout)
             self.settings.save()
         except Exception:
             pass
-        self._close_chart()
         self.destroy()

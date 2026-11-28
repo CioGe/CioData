@@ -43,6 +43,9 @@ _DEFAULTS = {
     "sql_snippet_slots": 10,
     # 图表：记住上次的类型/聚合/排序/TopN/XY（空字典=首次使用，走智能默认）
     "chart_prefs": {},
+    # 数据展示页：上次停留的页面 + 画布布局（组件位置/尺寸/配置，纯 JSON）
+    "last_page": "data",
+    "dashboard_layout": {},
     # 会话恢复：重开时接着上次的数据源 / SQL / 勾选 / 页码。
     # 只存数据源引用与视图状态，不存数据本身；详见 session.py
     "restore_session": True,

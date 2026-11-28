@@ -148,16 +148,30 @@ def main():
     ui_missing = []
     _here = os.path.dirname(os.path.abspath(__file__))
     for fn in ("ui/app.py", "ui/sidebar.py", "ui/chat_panel.py",
-               "ui/run_log_view.py", "ui/chart_window.py",
-               "ui/data_table.py", "ui/workspace.py"):
+               "ui/run_log_view.py",
+               "ui/data_table.py", "ui/workspace.py",
+               "ui/dashboard_page.py", "ui/dashboard_dialogs.py"):
         path = os.path.join(_here, fn)
         if not os.path.exists(path):
             continue
         src = open(path, encoding="utf-8").read()
         for key in sorted(set(_re.findall(r'i18n\.t\(\s*["\']([^"\']+)["\']', src))):
+            # 以 "." 结尾的是拼 key 的动态前缀（如 "dash.err." + code），
+            # 下面用「前缀下所有 code 都配齐」来校验，这里跳过。
+            if key.endswith("."):
+                continue
             if key not in zh_keys or key not in en_keys:
                 ui_missing.append(f"{fn}:{key}")
     check("UI 硬编码 i18n 键都已配置", not ui_missing, "；".join(ui_missing[:6]))
+
+    # 动态拼接的展示页错误码：i18n 里必须有对应项，否则界面上会露出原始英文
+    _err_codes = ("no_data", "no_column", "column_missing", "no_rows", "not_numeric",
+                  "empty", "div_zero", "no_values", "agg_failed", "pivot_failed",
+                  "too_many_cols", "scatter_need_axis", "scatter_need_numeric",
+                  "pie_first_series", "categories_capped", "series_capped")
+    _err_missing = [c for c in _err_codes
+                    if f"dash.err.{c}" not in zh_keys or f"dash.err.{c}" not in en_keys]
+    check("展示页错误码 i18n 齐全", not _err_missing, "；".join(_err_missing))
 
     # 图表类型/聚合/排序是拼 key 的，词表里不能缺项
     dyn_missing = []
@@ -598,6 +612,284 @@ def main():
           "semantic_yaml_path" in _st and "semantic_yaml_name" in _st)
     check("settings 已删旧提示词键",
           "prompt_template" not in _st and "custom_rules" not in _st)
+
+    # ---------- 10. 数据展示页 ----------
+    print("\n[10] 数据展示页（网格吸附 / 数值卡 / 透视 / 图表系列）")
+    import dashboard as _db
+
+    # 网格几何：16:9 画布等分，格子数落在 500~1000 区间
+    check("网格覆盖 16:9 且格子数合理",
+          abs(_db.CELL_W * _db.GRID_COLS - _db.LOGIC_W) < 1e-6
+          and abs(_db.CELL_H * _db.GRID_ROWS - _db.LOGIC_H) < 1e-6
+          and 500 <= _db.GRID_COLS * _db.GRID_ROWS <= 1000,
+          f"{_db.GRID_COLS}x{_db.GRID_ROWS}")
+    check("逻辑画布严格 16:9",
+          abs(_db.LOGIC_W / _db.LOGIC_H - 16 / 9) < 1e-9,
+          _db.LOGIC_W / _db.LOGIC_H)
+
+    # 坐标夹紧：越界回拉、小于最小尺寸撑起
+    check("负坐标夹到左上角", _db.clamp_grid(-5, -5, 10, 6)[:2] == (0, 0))
+    check("超尺寸夹到画布边界",
+          _db.clamp_grid(0, 0, 999, 999) == (0, 0, _db.GRID_COLS, _db.GRID_ROWS),
+          _db.clamp_grid(0, 0, 999, 999))
+    check("右下越界被回拉",
+          _db.clamp_grid(35, 20, 10, 6)[:2] == (_db.GRID_COLS - 10, _db.GRID_ROWS - 6),
+          _db.clamp_grid(35, 20, 10, 6))
+    check("小于最小尺寸被撑起",
+          _db.clamp_grid(2, 2, 1, 1)[2:] == (_db.MIN_W, _db.MIN_H),
+          _db.clamp_grid(2, 2, 1, 1))
+    check("脏输入回退默认值", _db.clamp_grid("x", None, [], {}) == (0, 0, _db.MIN_W, _db.MIN_H),
+          _db.clamp_grid("x", None, [], {}))
+
+    # 吸附：逻辑像素 ↔ 格子必须往返一致（拖动 / 缩放都靠它）
+    _lg = _db.grid_to_logic(3, 5, 10, 6)
+    check("格子→逻辑像素", _lg["x"] == 120.0 and _lg["w"] == 400.0, _lg)
+    check("逻辑像素→格子可往返",
+          _db.logic_to_grid(_lg["x"], _lg["y"], _lg["w"], _lg["h"]) == (3, 5, 10, 6),
+          _db.logic_to_grid(_lg["x"], _lg["y"], _lg["w"], _lg["h"]))
+    check("半个格子四舍五入吸附",
+          _db.logic_to_grid(_db.CELL_W * 3.6, _db.CELL_H * 5.4, _db.CELL_W * 10, _db.CELL_H * 6)[:2]
+          == (4, 5),
+          _db.logic_to_grid(_db.CELL_W * 3.6, _db.CELL_H * 5.4, _db.CELL_W * 10, _db.CELL_H * 6))
+    check("snap 与 logic_to_grid 同语义",
+          _db.snap(3.6, 5.4, 10.2, 5.8) == (4, 5, 10, 6), _db.snap(3.6, 5.4, 10.2, 5.8))
+
+    # 空位查找：不重叠，画布塞满时退回居中叠放
+    check("空画布落在左上角", _db.find_free_slot([], 8, 4) == (0, 0, 8, 4),
+          _db.find_free_slot([], 8, 4))
+    check("避开已占用区域",
+          _db.find_free_slot([{"gx": 0, "gy": 0, "gw": 8, "gh": 4}], 8, 4) == (8, 0, 8, 4),
+          _db.find_free_slot([{"gx": 0, "gy": 0, "gw": 8, "gh": 4}], 8, 4))
+    _full = _db.find_free_slot([{"gx": 0, "gy": 0, "gw": _db.GRID_COLS, "gh": _db.GRID_ROWS}], 8, 4)
+    check("画布占满时居中叠放",
+          _full == ((_db.GRID_COLS - 8) // 2, (_db.GRID_ROWS - 4) // 2, 8, 4), _full)
+
+    # 数字格式化：万/亿 紧凑单位与空值
+    check("紧凑单位：万", _db.fmt_number(12345) == "1.23万", _db.fmt_number(12345))
+    check("紧凑单位：亿", _db.fmt_number(123456789) == "1.23亿", _db.fmt_number(123456789))
+    check("英文紧凑单位",
+          _db.fmt_number(12345, lang="en") == "12.35K",
+          _db.fmt_number(12345, lang="en"))
+    check("英文百万单位",
+          _db.fmt_number(1234567, lang="en") == "1.23M",
+          _db.fmt_number(1234567, lang="en"))
+    check("英文十亿单位",
+          _db.fmt_number(1234567890, lang="en") == "1.23B",
+          _db.fmt_number(1234567890, lang="en"))
+    check("千分位（关闭紧凑）",
+          _db.fmt_number(1234.5, compact=False) == "1,234.5",
+          _db.fmt_number(1234.5, compact=False))
+    check("负号保留", _db.fmt_number(-500, compact=False) == "-500",
+          _db.fmt_number(-500, compact=False))
+    check("空值/NaN 显示破折号",
+          _db.fmt_number(None) == "—" and _db.fmt_number(float("nan")) == "—")
+    check("百分比格式", _db.fmt_pct(0.8012) == "80.1%", _db.fmt_pct(0.8012))
+
+    # 造一份可控数据，期望值手算得出
+    ddf = pd.DataFrame({
+        "城市": ["北京", "上海", "北京", "广州", "上海"],
+        "渠道": ["线下", "线上", "线上", "线下", "线下"],
+        "状态": ["完成", "完成", "进行中", "完成", "完成"],
+        "销售额": [100.0, 200.0, 300.0, 400.0, 500.0],
+        "数量": [1, 2, 3, 4, 5],
+        "备注": ["优质客户", "普通", "优质客户", "流失", None],
+    })
+
+    # 条件筛选：六个比较符 + NaN 不满足 + 文本比较
+    check("eq 数值", int(_db.compare_mask(ddf["销售额"], "eq", 300).sum()) == 1)
+    check("gt 数值", int(_db.compare_mask(ddf["销售额"], "gt", 300).sum()) == 2)
+    check("ge 含等号", int(_db.compare_mask(ddf["销售额"], "ge", 300).sum()) == 3)
+    check("lt 数值", int(_db.compare_mask(ddf["销售额"], "lt", 300).sum()) == 2)
+    check("le 含等号", int(_db.compare_mask(ddf["销售额"], "le", 300).sum()) == 3)
+    check("ne 数值", int(_db.compare_mask(ddf["销售额"], "ne", 300).sum()) == 4)
+    check("none 全为真", bool(_db.compare_mask(ddf["销售额"], "none", 0).all()))
+    check("NaN 不满足任何条件",
+          _db.compare_mask(pd.Series([1.0, None, 5.0]), "gt", 0).tolist() == [True, False, True],
+          _db.compare_mask(pd.Series([1.0, None, 5.0]), "gt", 0).tolist())
+    check("文本 eq 走字符串比较",
+          int(_db.compare_mask(ddf["城市"], "eq", "北京").sum()) == 2)
+
+    # 数值卡：先筛选再聚合（关键语义，不是只数行数）
+    _k = _db.value_card(ddf, {"kind": "abs", "column": "销售额", "agg": "sum",
+                              "op": "gt", "threshold": 200})
+    check("数值卡先筛选再聚合", _k["ok"] and _k["value"] == 1200.0, _k)
+    check("数值卡 rows 为筛选后行数", _k["rows"] == 3, _k.get("rows"))
+    check("数值卡 hint 回显口径", "销售额 > 200" in _k["hint"], _k["hint"])
+    check("无筛选时全量聚合",
+          _db.value_card(ddf, {"column": "销售额", "agg": "sum"})["value"] == 1500.0)
+    check("avg/max/min 均可算",
+          _db.value_card(ddf, {"column": "销售额", "agg": "avg"})["value"] == 300.0
+          and _db.value_card(ddf, {"column": "销售额", "agg": "max"})["value"] == 500.0
+          and _db.value_card(ddf, {"column": "销售额", "agg": "min"})["value"] == 100.0)
+    check("count 计筛选后行数",
+          _db.value_card(ddf, {"column": "城市", "agg": "count",
+                               "op": "eq", "threshold": "北京"})["value"] == 2.0)
+    check("文字·包含字段",
+          _db.value_card(ddf, {"column": "备注", "agg": "count",
+                               "text_mode": "contains", "threshold": "优质"})["value"] == 2.0)
+    check("文字·完全对应字段",
+          _db.value_card(ddf, {"column": "备注", "agg": "count",
+                               "text_mode": "exact", "threshold": "优质客户"})["value"] == 2.0)
+    check("文字·不包括字段",
+          _db.value_card(ddf, {"column": "备注", "agg": "count",
+                               "text_mode": "not_contains", "threshold": "优质"})["value"] == 3.0)
+
+    # 数值卡错误分支：宁可报错也不显示假数字
+    check("缺列报 column_missing",
+          _db.value_card(ddf, {"column": "不存在", "agg": "sum"})["error"] == "column_missing")
+    check("无列报 no_column",
+          _db.value_card(ddf, {"column": "", "agg": "sum"})["error"] == "no_column")
+    check("筛选后无行报 no_rows",
+          _db.value_card(ddf, {"column": "销售额", "agg": "sum",
+                               "op": "gt", "threshold": 99999})["error"] == "no_rows")
+    check("None 数据报 no_data", _db.value_card(None, {"column": "x"})["error"] == "no_data")
+
+    # 百分比：左 ÷ 右，分母为 0 必须报 div_zero
+    _p = _db.value_card(ddf, {"kind": "pct",
+                              "left": {"column": "销售额", "agg": "sum",
+                                       "op": "eq", "threshold": 100},
+                              "right": {"column": "销售额", "agg": "sum"}})
+    check("百分比 100÷1500 = 6.7%", _p["ok"] and _p["text"] == "6.7%", _p)
+    _p2 = _db.value_card(ddf, {"kind": "pct",
+                               "left": {"column": "销售额", "agg": "sum",
+                                        "op": "eq", "threshold": 300},
+                               "right": {"column": "销售额", "agg": "sum"}})
+    check("百分比 300÷1500 = 20%", _p2["ok"] and _p2["text"] == "20.0%", _p2)
+    _p3 = _db.value_card(ddf, {"kind": "pct",
+                               "left": {"column": "销售额", "agg": "sum"},
+                               "right": {"column": "城市", "agg": "count",
+                                         "op": "gt", "threshold": 99999}})
+    check("分母为 0 报 div_zero", _p3["error"] == "div_zero", _p3)
+    check("百分比 hint 含除号",
+          "÷" in _db.value_card(ddf, {"kind": "pct",
+                                      "left": {"column": "销售额", "agg": "sum"},
+                                      "right": {"column": "数量", "agg": "sum"}})["hint"])
+
+    # 透视表：行分组 / 总计行 / 交叉表 / 无行字段不重复 TOTAL
+    _pv = _db.pivot_frame(ddf, {"rows": ["城市"],
+                                "values": [{"column": "销售额", "agg": "sum"}]})
+    check("透视行列名", _pv["columns"] == ["城市", "销售额(sum)"], _pv["columns"])
+    check("透视行数 = 3 组 + TOTAL", len(_pv["rows"]) == 4, _pv["rows"])
+    check("透视含 TOTAL 行", _pv["rows"][-1][0] == "TOTAL", _pv["rows"][-1])
+    _pvmap = {r[0]: r[1] for r in _pv["rows"][:-1]}
+    check("分组值正确", _pvmap == {"北京": "400", "上海": "700", "广州": "400"}, _pvmap)
+    check("TOTAL 值正确", _pv["rows"][-1][1] == "1,500", _pv["rows"][-1])
+
+    _pvx = _db.pivot_frame(ddf, {"rows": ["城市"], "cols": "渠道",
+                                 "values": [{"column": "销售额", "agg": "sum"}]})
+    check("交叉表表头含列维度", all(" · " in c for c in _pvx["columns"][1:]),
+          _pvx["columns"])
+    check("交叉表未报错", _pvx["error"] == "", _pvx["error"])
+
+    _pvn = _db.pivot_frame(ddf, {"rows": [],
+                                 "values": [{"column": "销售额", "agg": "sum"}]})
+    check("无行字段只有一行总计（不重复 TOTAL）", len(_pvn["rows"]) == 1, _pvn["rows"])
+
+    check("透视无度量报 no_values",
+          _db.pivot_frame(ddf, {"rows": ["城市"]})["error"] == "no_values")
+    check("透视筛选后无行报 no_rows",
+          _db.pivot_frame(ddf, {"rows": ["城市"],
+                                "values": [{"column": "销售额"}],
+                                "filters": [{"column": "城市", "values": ["火星"]}]})["error"]
+          == "no_rows")
+    _pvmiss = _db.pivot_frame(pd.DataFrame({"k": ["a", None], "v": [1.0, 2.0]}),
+                              {"rows": ["k"], "values": [{"column": "v", "agg": "sum"}],
+                               "show_totals": False})
+    check("透视缺失维度用占位键",
+          [r[0] for r in _pvmiss["rows"]] == ["a", _db.EMPTY_KEY], _pvmiss["rows"])
+
+    # 图表系列：排序 / TopN / 图例分组 / 饼图只取首系列 / 散点需数值轴
+    _cs = _db.chart_series(ddf, {"ctype": "bar", "axis": "渠道",
+                                 "values": [{"column": "销售额", "agg": "sum"}]})
+    check("柱状按降序排列", _cs["x"] == ["线下", "线上"], _cs["x"])
+    check("柱状系列值正确", _cs["series"][0]["values"] == [1000.0, 500.0], _cs["series"])
+    _cs2 = _db.chart_series(ddf, {"ctype": "bar", "axis": "渠道", "sort": "asc",
+                                  "values": [{"column": "销售额", "agg": "sum"}]})
+    check("升序排序", _cs2["x"] == ["线上", "线下"], _cs2["x"])
+    _cs3 = _db.chart_series(ddf, {"ctype": "bar", "axis": "城市", "top_n": 2,
+                                  "values": [{"column": "销售额", "agg": "sum"}]})
+    check("TopN 截断", len(_cs3["x"]) == 2, _cs3["x"])
+    _cs4 = _db.chart_series(ddf, {"ctype": "bar", "axis": "城市", "legend": "状态",
+                                  "values": [{"column": "销售额", "agg": "sum"}]})
+    check("图例拆成多系列", len(_cs4["series"]) == 2, [s["name"] for s in _cs4["series"]])
+    _cs5 = _db.chart_series(ddf, {"ctype": "pie", "axis": "城市",
+                                  "values": [{"column": "销售额", "agg": "sum"},
+                                             {"column": "数量", "agg": "sum"}]})
+    check("饼图只取第一系列",
+          len(_cs5["series"]) == 1 and _cs5["note"] == "pie_first_series", _cs5["note"])
+    _cs6 = _db.chart_series(ddf, {"ctype": "scatter", "axis": "城市",
+                                  "values": [{"column": "数量", "agg": "sum"}]})
+    check("散点需数值轴", _cs6["error"] == "scatter_need_numeric", _cs6["error"])
+    _cs6b = _db.chart_series(ddf, {"ctype": "scatter", "axis": "销售额",
+                                   "values": [{"column": "数量", "agg": "sum"}]})
+    check("散点数值轴可用", _cs6b["error"] == "" and len(_cs6b["series"]) == 1, _cs6b)
+    _cs7 = _db.chart_series(ddf, {"ctype": "bar", "axis": "城市",
+                                  "values": [{"column": "销售额", "agg": "sum"}],
+                                  "filters": [{"column": "渠道", "values": ["线下"]}]})
+    check("图表筛选生效", sum(sum(s["values"] or [0]) or 0 for s in _cs7["series"]) == 1000.0,
+          _cs7["series"])
+
+    # 布局清洗：脏数据不能带崩渲染
+    _lay = _db.sanitize_layout({
+        "tiles": [
+            {"id": "a", "kind": "value", "gx": 2, "gy": 2, "gw": 8, "gh": 4,
+             "spec": {"kind": "abs"}},
+            {"id": "b", "kind": "hacker", "gx": 0, "gy": 0, "gw": 4, "gh": 3},
+            {"id": "c", "kind": "chart", "gx": -99, "gy": 999, "gw": 1, "gh": 1},
+        ],
+        "show_grid": "yes",
+    })
+    check("未知组件类型被丢弃", [t["id"] for t in _lay["tiles"]] == ["a", "c"],
+          [t["id"] for t in _lay["tiles"]])
+    check("布局坐标被夹紧",
+          _lay["tiles"][1]["gx"] >= 0 and _lay["tiles"][1]["gy"] <= _db.GRID_ROWS
+          and _lay["tiles"][1]["gw"] >= _db.MIN_W, _lay["tiles"][1])
+    check("show_grid 非布尔时取默认", _lay["show_grid"] is True, _lay["show_grid"])
+    check("坏布局兜底为空画板",
+          _db.sanitize_layout("oops") == {"tiles": [], "show_grid": True},
+          _db.sanitize_layout("oops"))
+
+    # make_tile 默认配置齐备
+    for _k2 in _db.TILE_KINDS:
+        _t = _db.make_tile(_k2)
+        check(f"make_tile({_k2}) 结构完整",
+              _t["kind"] == _k2 and _t["gw"] >= _db.MIN_W and _t["gh"] >= _db.MIN_H
+              and isinstance(_t["spec"], dict) and _t["id"], _t)
+
+    check("列选项区分数值与文本",
+          {o["name"]: o["numeric"] for o in _db.column_options(ddf)}["销售额"] is True
+          and {o["name"]: o["numeric"] for o in _db.column_options(ddf)}["城市"] is False)
+    check("去重值不带 NaN",
+          None not in _db.unique_values(ddf, "备注"), _db.unique_values(ddf, "备注"))
+
+    # i18n：展示页文案必须中英齐全（含拼 key 的动态项）
+    _dash_keys = [k for k in zh_keys if k.startswith(("dash.", "status.page_"))]
+    check("展示页 i18n 键已配置", len(_dash_keys) >= 60, len(_dash_keys))
+    check("展示页 i18n 中英一致",
+          all(k in zh_keys and k in en_keys for k in _dash_keys))
+    check("页面切换 i18n 键齐全",
+          all(k in zh_keys and k in en_keys for k in
+              ("titlebar.to_dashboard", "titlebar.to_data",
+               "status.page_data", "status.page_dashboard")))
+
+    # 接线守卫：切页不重建、数据处理页已无出图入口
+    _dash_page = os.path.join(_PROJECT, "ui", "dashboard_page.py")
+    check("展示页模块存在", os.path.isfile(_dash_page))
+    _dp_src = open(_dash_page, encoding="utf-8").read() if os.path.isfile(_dash_page) else ""
+    check("展示页用原生 tk.Frame 承载组件（CTkFrame 禁止 place 传尺寸）",
+          "class DashboardTile(tk.Frame)" in _dp_src)
+    check("展示页有拖拽/缩放/吸附",
+          all(x in _dp_src for x in
+              ("_drag_move", "_resize_move", "DB.clamp_grid")))
+    check("App 切页只 lift 不销毁",
+          all(x in app_src for x in ("_switch_page", "_apply_page", ".lift()")))
+    check("App 持久化当前页", '"last_page"' in app_src or "'last_page'" in app_src)
+    check("App 持久化画布布局", "dashboard_layout" in app_src)
+    _dt_src = open(os.path.join(_PROJECT, "ui", "data_table.py"), encoding="utf-8").read()
+    check("数据处理页已移除出图入口",
+          "chart_btn" not in _dt_src and "on_chart" not in _dt_src)
+    check("settings 有展示页默认键",
+          '"last_page"' in _st and '"dashboard_layout"' in _st)
 
     print("\n" + "=" * 56)
     if _FAIL == 0:

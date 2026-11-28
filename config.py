@@ -6,7 +6,7 @@
 
 APP_TITLE = "CioData"
 APP_SUBTITLE = "AI 辅助数据筛选器"
-APP_VERSION = "v3.4"
+APP_VERSION = "v3.5"
 
 SETTINGS_FILE = "settings.json"   # 保存在项目目录，本地明文（见使用手册说明）
 
