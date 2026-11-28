@@ -972,6 +972,49 @@ def main():
             check("超长透视表被截断", len(_t2.rows) < 200, len(_t2.rows))
             check("截断行有省略号提示", _t2.cell(len(_t2.rows) - 1, 0).text == "…",
                   _t2.cell(len(_t2.rows) - 1, 0).text)
+
+            # 列太多（多度量 × 多列值）会被挤成竖排文字，必须按最小可读列宽裁列
+            _wide = pd.DataFrame({
+                "城市": ["上海", "北京", "广州"],
+                "渠道": ["c1", "c2", "c3"],
+                "销售额": [1.0, 2.0, 3.0],
+                "利润": [0.1, 0.2, 0.3],
+            })
+            _out3 = os.path.join(_tdir, "wide.pptx")
+            _px.export_deck(_out3, {"tiles": [
+                _db.make_tile(_db.TILE_PIVOT, {
+                    "rows": ["城市"], "cols": "渠道",
+                    "values": [{"column": "销售额", "agg": "sum"},
+                               {"column": "利润", "agg": "sum"}]},
+                    0, 0, 24, 9)]}, _wide, "zh")
+            _t3 = [s for s in _Prs(_out3).slides[0].shapes
+                   if getattr(s, "has_table", False)][0].table
+            check("列数在上限内时不裁列",
+                  len(_t3.columns) == 7 and _t3.cell(0, 6).text != "…",
+                  [ _t3.cell(0, c).text for c in range(len(_t3.columns))])
+            _minw = min(c.width / 914400 for c in _t3.columns)
+            check("每列宽度不低于可读下限", _minw >= 0.6, round(_minw, 2))
+
+            # 5 个渠道 × 2 个度量 = 11 列，超过可读上限，必须裁
+            _rows = []
+            for ct in ("上海", "北京", "广州"):
+                for ch in ("c1", "c2", "c3", "c4", "c5"):
+                    _rows.append({"城市": ct, "渠道": ch,
+                                  "销售额": 1.0, "利润": 0.1})
+            _wide2 = pd.DataFrame(_rows)
+            _out4 = os.path.join(_tdir, "wide2.pptx")
+            _px.export_deck(_out4, {"tiles": [
+                _db.make_tile(_db.TILE_PIVOT, {
+                    "rows": ["城市"], "cols": "渠道",
+                    "values": [{"column": "销售额", "agg": "sum"},
+                               {"column": "利润", "agg": "sum"}]},
+                    0, 0, 24, 9)]}, _wide2, "zh")
+            _t4 = [s for s in _Prs(_out4).slides[0].shapes
+                   if getattr(s, "has_table", False)][0].table
+            check("列过多按可读列宽裁列", len(_t4.columns) <= 9, len(_t4.columns))
+            check("裁列后末列表头为省略号",
+                  _t4.cell(0, len(_t4.columns) - 1).text == "…",
+                  [ _t4.cell(0, c).text for c in range(len(_t4.columns))])
         finally:
             try:
                 import shutil as _sh

@@ -271,26 +271,41 @@ def _add_pivot(slide, tile, df, lang, left, top, width, height):
         return
 
     body_h = max(0.4, height - HEAD_H - CARD_PAD / 2)
+    total_w = max(0.6, width - CARD_PAD * 2)
+
+    # 列太多会被挤成一条条竖排文字（2 个度量 × 5 个渠道就有 10 列），
+    # 所以先按「最小可读列宽」截列，最后一列留个「…」说明还有更多。
+    FIRST_MIN, VAL_MIN = 0.95, 0.82
+    max_cols = 1 + max(1, int((total_w - FIRST_MIN) / VAL_MIN))
+    if len(cols) > max_cols:
+        keep = max_cols - 1
+        cols = [str(c) for c in cols[:keep]] + ["…"]
+        rows = [list(r[:keep]) + [""] for r in rows]
+
+    # 表头文字过长同样会把表头折成竖条，截一下
+    cols = [str(c) if len(str(c)) <= 14 else str(c)[:13] + "…" for c in cols]
 
     # PowerPoint 的表格行高是「下限」：内容换行会把行撑高，行数多了整张表会溢出卡片。
-    # 所以按可用高度先截断，末尾留一行省略号说明「还有更多」。
-    # 0.26in 是 8~10pt 文字 + 单元格内边距的实测下限，估小了会在 PPT 里溢出来。
+    # 按可用高度先截断，末尾留一行省略号说明「还有更多」。
+    HDR_H = 0.38
     MIN_ROW_H = 0.26
-    max_fit = max(2, int(body_h / MIN_ROW_H))
-    if len(rows) + 1 > max_fit:
-        rows = rows[:max(0, max_fit - 2)] + [["…"] + [""] * (len(cols) - 1)]
+    avail_h = max(0.4, body_h - HDR_H)
+    max_body = max(1, int(avail_h / MIN_ROW_H))
+    if len(rows) > max_body:
+        rows = rows[:max(0, max_body - 1)] + [["…"] + [""] * (len(cols) - 1)]
 
-    n_rows = len(rows) + 1                 # +1 表头
-    # 行少时把行高提到 0.34in 撑一撑，再多就保持紧凑；行数过多时字号跟着降
-    row_h_in = min(0.34, max(MIN_ROW_H, body_h / n_rows))
+    n_body = len(rows)
+    n_rows = n_body + 1
+    # 行少时把行高提到 0.34in 撑一撑，再多就保持紧凑
+    row_h_in = min(0.34, max(MIN_ROW_H, avail_h / max(1, n_body)))
     # 表格整体在卡片里垂直居中，避免小表顶着上边、下方空一大片
-    top_off = max(0.0, (body_h - row_h_in * n_rows) / 2)
-    pt = max(PT_MIN, min(11.0, row_h_in * 72 * 0.55))
+    top_off = max(0.0, (body_h - (HDR_H + row_h_in * n_body)) / 2)
+    pt = max(PT_MIN, min(10.5, row_h_in * 72 * 0.52))
 
     shape = slide.shapes.add_table(
         n_rows, len(cols),
         Inches(left + CARD_PAD), Inches(top + HEAD_H + top_off),
-        Inches(max(0.6, width - CARD_PAD * 2)), Inches(row_h_in * n_rows))
+        Inches(total_w), Inches(HDR_H + row_h_in * n_body))
     table = shape.table
     try:
         table.first_row = True
@@ -298,8 +313,9 @@ def _add_pivot(slide, tile, df, lang, left, top, width, height):
     except Exception:
         pass
 
-    # 列宽：按内容长度分配，短列不浪费空间
-    total_w = max(0.6, width - CARD_PAD * 2)
+    # 列宽：先给每列一个保底宽度，剩下的按内容长度分；否则按纯比例分配时
+    # 短列会被压到 0.4in，8pt 的数字都挤成两三行。
+    MIN_COL_W = 0.68
     weights = []
     for i, c in enumerate(cols):
         longest = len(str(c))
@@ -308,16 +324,22 @@ def _add_pivot(slide, tile, df, lang, left, top, width, height):
                 longest = max(longest, len(str(r[i])))
         weights.append(max(4, min(24, longest)))
     wsum = float(sum(weights)) or 1.0
-    for i, w in enumerate(weights):
+
+    floor_w = min(MIN_COL_W, total_w / max(1, len(cols)))
+    extra = max(0.0, total_w - floor_w * len(cols))
+    widths = [floor_w + extra * w / wsum for w in weights]
+    scale = total_w / max(0.01, sum(widths))
+    for i, w in enumerate(widths):
         try:
-            table.columns[i].width = Inches(total_w * w / wsum)
+            table.columns[i].width = Inches(w * scale)
         except Exception:
             pass
-    for ri in range(n_rows):
-        try:
+    try:
+        table.rows[0].height = Inches(HDR_H)
+        for ri in range(1, n_rows):
             table.rows[ri].height = Inches(row_h_in)
-        except Exception:
-            pass
+    except Exception:
+        pass
 
     # 表头
     for ci, name in enumerate(cols):
