@@ -218,6 +218,7 @@ Load one and ask in plain language, e.g. *"top 10 products by profit in Beijing"
 - [README.zh-CN.md](README.zh-CN.md) — 中文说明 Chinese README
 - [使用手册.md](使用手册.md) — illustrated user manual (Chinese)
 - [便携版说明.md](便携版说明.md) — portable build & run guide (Chinese)
+- [RELEASE_NOTES_v3.6.md](RELEASE_NOTES_v3.6.md) — English release notes (ready to paste into a GitHub Release)
 - [OPEN_SOURCE_STATEMENT.md](OPEN_SOURCE_STATEMENT.md) — open-source statement
 - [LICENSE](LICENSE) — MIT license
 

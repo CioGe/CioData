@@ -218,6 +218,7 @@ AI 面板顶部可切「对话 / 日志」。每次提问生成一条 Run，按 
 - [README.md](README.md) — English README 英文说明
 - [使用手册.md](使用手册.md) — 图文使用指南
 - [便携版说明.md](便携版说明.md) — 便携版打包与运行
+- [RELEASE_NOTES_v3.6.md](RELEASE_NOTES_v3.6.md) — 英文 Release 说明（可直接贴到 GitHub Release）
 - [CioData_开源声明.md](CioData_开源声明.md) — 开源声明（中文）
 - [OPEN_SOURCE_STATEMENT.md](OPEN_SOURCE_STATEMENT.md) — open-source statement (English)
 - [LICENSE](LICENSE) — MIT 许可证
