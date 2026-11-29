@@ -140,6 +140,11 @@ def main():
           and "{custom_rules}" not in config.FALLBACK_SQL_PROMPT_EN)
     check("默认SQL表名为df", "df" in config.DEFAULT_SQL)
     check("后端含ollama", "ollama" in config.LLM_BACKENDS and "local" not in config.LLM_BACKENDS)
+    check("后端只剩 openai / ollama",
+          set(config.LLM_BACKENDS) == {"openai", "ollama"}, sorted(config.LLM_BACKENDS))
+    check("Dify 后端已下线（i18n 无残留键）",
+          not [k for k in zh_keys if "dify" in k.lower()],
+          [k for k in zh_keys if "dify" in k.lower()])
     for v, k in config.ROW_LIMIT_OPTIONS:
         check(f"行数上限i18n键存在: {k}", k in zh_keys and k in en_keys)
 
@@ -163,6 +168,18 @@ def main():
             if key not in zh_keys or key not in en_keys:
                 ui_missing.append(f"{fn}:{key}")
     check("UI 硬编码 i18n 键都已配置", not ui_missing, "；".join(ui_missing[:6]))
+
+    # Dify 协议代码必须清干净，否则设置里换不回的后端还留着一条死路
+    _dify_left = []
+    for fn in ("llm_client.py", "ui/app.py", "ui/sidebar.py", "config.py"):
+        path = os.path.join(_here, fn)
+        if not os.path.exists(path):
+            continue
+        src = open(path, encoding="utf-8").read().lower()
+        # settings.py 里保留 dify 只用于「旧配置回落 + 丢键」，不算残留
+        if "dify" in src:
+            _dify_left.append(fn)
+    check("源码无 Dify 残留（settings 迁移除外）", not _dify_left, "；".join(_dify_left))
 
     # 动态拼接的展示页错误码：i18n 里必须有对应项，否则界面上会露出原始英文
     _err_codes = ("no_data", "no_column", "column_missing", "no_rows", "not_numeric",
@@ -348,28 +365,22 @@ def main():
     check("page_size=None 保持 None",
           _sess.normalize({"v": _sess.SCHEMA_VERSION})["page_size"] is None)
 
+    # v3.6：快照不再保存 AI 对话，旧 v1 快照仍能读但对话字段直接丢弃
     chat = _sess.normalize({
-        "v": _sess.SCHEMA_VERSION,
-        "chat_log": [["user", "按城市汇总"], ("sql", "SELECT 城市 FROM df"),
-                     ["bogus", "应丢弃"], ["error", 123], "垃圾"],
-        "chat_history": [{"role": "user", "content": "帮我写SQL"},
-                         {"role": "system", "content": "应丢弃"},
-                         {"role": "assistant", "content": "SELECT 1"}, 42],
+        "v": 2,
+        "chat_log": [["user", "按城市汇总"], ("sql", "SELECT 城市 FROM df")],
+        "chat_history": [{"role": "user", "content": "帮我写SQL"}],
+        "sql": "SELECT 1",
     })
-    check("聊天日志规范化为 (kind, str, tag) 三元组",
-          chat["chat_log"] == [["user", "按城市汇总", ""],
-                               ["sql", "SELECT 城市 FROM df", ""]],
-          chat["chat_log"])
-    check("旧二元组聊天日志自动升级",
-          _sess.normalize({"v": 1,
-                           "chat_log": [["sql", "SELECT 1", "兜底标注"]]})["chat_log"]
-          == [["sql", "SELECT 1", "兜底标注"]])
-    check("LLM 上下文只保留 user/assistant",
-          len(chat["chat_history"]) == 2
-          and chat["chat_history"][0]["role"] == "user", chat["chat_history"])
-    check("脏聊天字段退化为列表",
-          _sess.normalize({"v": 1, "chat_log": "junk",
-                           "chat_history": {}})["chat_log"] == [])
+    check("v2 快照不含 chat_log", "chat_log" not in chat, sorted(chat))
+    check("v2 快照不含 chat_history", "chat_history" not in chat, sorted(chat))
+    legacy = _sess.normalize({"v": 1, "chat_log": [["user", "旧对话"]],
+                              "sql": "SELECT 2", "page": 3})
+    check("v1 快照仍可读取", legacy is not None and legacy["sql"] == "SELECT 2")
+    check("v1 快照的对话被丢弃", "chat_log" not in legacy, sorted(legacy))
+    check("读取 v1 后版本号升到 v2",
+          legacy is not None and legacy["v"] == _sess.SCHEMA_VERSION, legacy)
+    check("未知版本快照不恢复", _sess.normalize({"v": 99}) is None)
 
     check("source_status: 空数据源", _sess.source_status(None)[0] == "none")
     check("source_status: 云端不自动重连",
@@ -433,7 +444,7 @@ def main():
     try:
         s = Settings(path=tmp_s)
         s.set("session", _sess.normalize({
-            "v": 1, "sql": "SELECT * FROM df", "page": 3,
+            "v": 2, "sql": "SELECT * FROM df", "page": 3,
             "chat_log": [["user", "继续"], ["sql", "SELECT 1"]],
             "source": {"kind": "file", "path": sample, "name": "data.xlsx"}}))
         s.save()
@@ -441,8 +452,9 @@ def main():
         check("快照写入 settings.json 并可读回",
               back is not None and back["sql"] == "SELECT * FROM df"
               and back["page"] == 3 and back["source"]["kind"] == "file")
-        check("聊天日志可随快照往返",
-              back["chat_log"] == [["user", "继续", ""], ["sql", "SELECT 1", ""]])
+        check("对话不随快照往返", "chat_log" not in back, sorted(back))
+        check("对话不落盘（settings.json 无 chat_log）",
+              "chat_log" not in open(tmp_s, encoding="utf-8").read())
     finally:
         if os.path.exists(tmp_s):
             os.remove(tmp_s)
@@ -452,6 +464,11 @@ def main():
     check("App 关闭时写会话快照", "_session_snapshot()" in app_src)
     check("App 启动时读会话快照", "restore_session" in app_src)
     check("App 有恢复流程入口", "_try_restore_session" in app_src)
+    check("关闭快照不再写入 AI 对话",
+          'snap["chat_log"]' not in app_src and "_restore_chat" not in app_src)
+    check("默认开启会话恢复（进度跨重启保留）",
+          Settings(path=os.path.join(tempfile.gettempdir(), "_ciodata_noexist.json")
+                   ).get("restore_session") is True)
 
     # ---------- 9. 语义层 / Run Log / YAML 编辑器 ----------
     print("\n[9] 语义层 / Run Log / YAML 编辑器")
@@ -1028,6 +1045,182 @@ def main():
               "dash.export_done", "dash.export_empty", "dash.export_failed",
               "dash.export_need_dep", "dash.export_locked")))
     check("展示页有导出入口", "def _export_pptx" in _dp_src and "dash.export_pptx" in _dp_src)
+
+    # ---------- 12. 卡片选中态（默认无边框） ----------
+    print("\n[12] 展示页卡片选中态")
+    check("卡片默认不带边框（highlightthickness=0）",
+          "highlightthickness=0" in _dp_src)
+    check("卡片有选中态开关", "def set_selected" in _dp_src)
+    check("点画布空白取消选中",
+          "def deselect_all" in _dp_src and "deselect_all()" in _dp_src)
+    check("选中时露出拖动/缩放/删除三个提示",
+          all(_t in _dp_src for _t in ('"✥"', '"◢"', '"✕"')), "缺少某个提示图标")
+    check("选中提示文案 i18n 齐全",
+          "dash.tile_hint" in zh_keys and "dash.tile_hint" in en_keys)
+    check("子控件点击也能选中卡片",
+          "_bind_select" in _dp_src and 'add="+"' in _dp_src)
+
+    _px_src = open(os.path.join(_PROJECT, "pptx_export.py"), encoding="utf-8").read()
+    check("导出卡片无边框（line.fill.background）",
+          "shp.line.fill.background()" in _px_src and "shp.line.width" not in _px_src)
+
+    if _px.available():
+        _tdir2 = _tf2.mkdtemp(prefix="_ciodata_noborder_")
+        try:
+            _o2 = os.path.join(_tdir2, "noborder.pptx")
+            _px.export_deck(_o2, {"tiles": [
+                _db.make_tile(_db.TILE_VALUE, {"kind": "abs", "column": "销售额",
+                                               "agg": "sum"}, 0, 0, 13, 4),
+                _db.make_tile(_db.TILE_CHART, {"ctype": "bar", "axis": "渠道",
+                                               "values": [{"column": "销售额",
+                                                           "agg": "sum"}]},
+                              0, 4, 20, 9),
+            ]}, ddf, "zh")
+            from pptx import Presentation as _Prs2
+            from pptx.enum.shapes import MSO_SHAPE_TYPE as _ST2
+            from pptx.enum.dml import MSO_FILL as _MF2
+            _sh2 = list(_Prs2(_o2).slides[0].shapes)
+            _cards2 = [s for s in _sh2 if s.shape_type == _ST2.AUTO_SHAPE]
+            check("导出里确实有卡片底", len(_cards2) >= 2, len(_cards2))
+            _bordered = []
+            for _s in _cards2:
+                try:
+                    if _s.line.fill.type != _MF2.BACKGROUND:
+                        _bordered.append(_s.name)
+                except Exception:
+                    _bordered.append(_s.name)
+            check("导出的卡片底全部无边框", not _bordered, _bordered)
+        finally:
+            try:
+                import shutil as _sh3
+                _sh3.rmtree(_tdir2, ignore_errors=True)
+            except Exception:
+                pass
+
+    # ---------- 13. 样式（标题位置/字体/字号）与配置窗口预览 ----------
+    print("\n[13] 展示页样式与配置窗口预览")
+    from ui import dash_chart as _dc
+    import matplotlib as _mpl
+    _mpl.use("Agg", force=True)
+    from matplotlib.figure import Figure as _MFig
+    from matplotlib.colors import to_rgba as _rgba
+
+    _fake = {"x": ["a", "b", "c"],
+             "series": [{"name": "s", "values": [1.0, 2.0, 3.0]}]}
+    _f1 = _MFig(figsize=(4, 3))
+    _a1 = _f1.add_subplot(111)
+    _ok_draw = True
+    try:
+        _dc.draw_chart(_a1, _f1, _fake, {"ctype": "bar"}, {"lang": "zh"})
+    except Exception as _e:
+        _ok_draw = False
+        _draw_err = str(_e)
+    check("draw_chart 能画柱状图", _ok_draw, "" if _ok_draw else _draw_err)
+    check("柱子带可点选标记（gid）",
+          bool(_a1.patches) and all(p.get_gid() for p in _a1.patches),
+          [p.get_gid() for p in _a1.patches])
+
+    _f2 = _MFig(figsize=(4, 3))
+    _a2 = _f2.add_subplot(111)
+    _dc.draw_chart(_a2, _f2, _fake, {"ctype": "bar", "colors": {"i0": "#EF4444"}}, {})
+    check("元素自定义色生效",
+          _a2.patches[0].get_facecolor() == _rgba("#EF4444"),
+          _a2.patches[0].get_facecolor())
+    check("没指定的元素仍走默认色板",
+          _a2.patches[1].get_facecolor() != _rgba("#EF4444"))
+
+    check("style_of 接受字符串字号",
+          _db.style_of({"body_size": "13"})["body_size"] == 13)
+    check("style_of 丢弃非法对齐",
+          _db.style_of({"title_align": "middle"})["title_align"] == "left")
+    check("style_of 越界字号被夹回",
+          _db.style_of({"title_size": 999})["title_size"] <= 40)
+    check("默认图表 spec 带样式字段",
+          all(k in _db.default_chart_spec()
+              for k in ("title_align", "title_font", "title_size",
+                        "body_font", "body_size")))
+    check("默认透视表 spec 带样式字段",
+          all(k in _db.default_pivot_spec()
+              for k in ("title_align", "title_size", "body_font", "body_size")))
+
+    _dd_src = open(os.path.join(_PROJECT, "ui", "dashboard_dialogs.py"),
+                   encoding="utf-8").read()
+    check("配置窗口有真图表预览", "_draw_preview" in _dd_src and "_pv_ax" in _dd_src)
+    check("预览随尺寸变化重画", 'bind("<Configure>"' in _dd_src)
+    check("点图元素可选中并上色",
+          "_on_preview_click" in _dd_src and "_apply_color" in _dd_src)
+    check("有取色器与色板",
+          "colorchooser" in _dd_src and "_SWATCHES" in _dd_src)
+    check("样式区块可设标题位置/字体/字号",
+          "_StyleBlock" in _dd_src and "dash.style.align" in _dd_src)
+    _style_keys = ("dash.style.title", "dash.style.align", "dash.style.left",
+                   "dash.style.center", "dash.style.right", "dash.style.title_font",
+                   "dash.style.chart_body", "dash.style.pivot_body",
+                   "dash.color.hint", "dash.color.sel_item", "dash.color.sel_series",
+                   "dash.color.reset", "dash.color.apply", "dash.color.pick",
+                   "dash.color.bad")
+    _miss = [k for k in _style_keys if k not in zh_keys or k not in en_keys]
+    check("样式与颜色文案 i18n 齐全", not _miss, _miss)
+
+    if _px.available():
+        _tdir3 = _tf2.mkdtemp(prefix="_ciodata_style_")
+        try:
+            _o3 = os.path.join(_tdir3, "style.pptx")
+            _px.export_deck(_o3, {"tiles": [
+                _db.make_tile(_db.TILE_CHART, {
+                    "ctype": "bar", "axis": "渠道", "title_align": "right",
+                    "title_size": 14, "body_size": 11,
+                    "colors": {"i0": "#10B981"},
+                    "values": [{"column": "销售额", "agg": "sum"}]}, 0, 0, 20, 9),
+                _db.make_tile(_db.TILE_PIVOT, {
+                    "rows": ["城市"], "_x": 1, "body_size": 12,
+                    "values": [{"column": "销售额", "agg": "sum"}]}, 20, 0, 20, 9),
+            ]}, ddf, "zh")
+            from pptx import Presentation as _Prs3
+            _sh3 = list(_Prs3(_o3).slides[0].shapes)
+            _titles = [s for s in _sh3
+                       if getattr(s, "has_text_frame", False) and s.text_frame.text.strip()]
+            check("PPT 标题右对齐生效",
+                  bool(_titles) and 'algn="r"' in _titles[0].text_frame._txBody.xml,
+                  _titles[0].text_frame._txBody.xml[:120] if _titles else "无标题框")
+            check("PPT 标题字号跟配置（14pt）",
+                  bool(_titles) and _titles[0].text_frame.paragraphs[0].runs[0].font.size.pt == 14,
+                  _titles[0].text_frame.paragraphs[0].runs[0].font.size
+                  if _titles else "无")
+            _tbl = [s for s in _sh3 if getattr(s, "has_table", False)]
+            _cell_run = None
+            if _tbl:
+                _tb = _tbl[0].table
+                _cell_run = _tb.cell(1, 0).text_frame.paragraphs[0].runs[0]
+            check("PPT 表格字号跟配置（12pt）",
+                  _cell_run is not None and _cell_run.font.size.pt == 12,
+                  _cell_run.font.size if _cell_run is not None else "无表格")
+            check("PPT 表格字体跟配置（未指定时用默认族）",
+                  _cell_run is not None and bool(_cell_run.font.name),
+                  _cell_run.font.name if _cell_run is not None else "无表格")
+        finally:
+            try:
+                import shutil as _sh4
+                _sh4.rmtree(_tdir3, ignore_errors=True)
+            except Exception:
+                pass
+
+    # ---------- 14. 窗口图标 ----------
+    print("\n[14] 窗口图标（去掉 customtkinter 自带 logo）")
+    from ui import appicon as _icon
+    check("项目 icon.ico 存在", bool(_icon.icon_path()), _icon.icon_path() or "缺失")
+    check("图标接管已安装", _icon.install() is True)
+    try:
+        import customtkinter as _ctk
+        _patched = getattr(_ctk.CTk._windows_set_titlebar_icon, "__name__", "")
+        _patched_top = getattr(_ctk.CTkToplevel._windows_set_titlebar_icon, "__name__", "")
+    except Exception as _e:
+        _patched = _patched_top = f"import失败:{_e}"
+    check("主窗口贴图标逻辑已被替换", _patched == "_patched", _patched)
+    check("弹窗贴图标逻辑已被替换", _patched_top == "_patched", _patched_top)
+    _app_src = open(os.path.join(_PROJECT, "ui", "app.py"), encoding="utf-8").read()
+    check("启动时先装图标再建窗口",
+          _app_src.index("appicon.install()") < _app_src.index("class App("))
 
     print("\n" + "=" * 56)
     if _FAIL == 0:

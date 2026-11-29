@@ -193,16 +193,10 @@ class Sidebar(ctk.CTkFrame):
         # CTkFrame 是 canvas+window 结构，容器重新显示时部分子控件不会重绘。
         self.llm_fields = ctk.CTkFrame(card.body, fg_color="transparent")
         self.llm_fields.grid(row=1, column=0, sticky="ew", pady=(8, 0))
-        self.llm_entries = {"openai": {}, "ollama": {}, "dify": {}}
+        self.llm_entries = {"openai": {}, "ollama": {}}
         # 显式跟踪当前显示的后端（CTkComboBox 的 variable 同步时机不确定，
         # 绝不能依赖 backend_var 推断当前后端）
         self._active_backend = backend
-
-        self.dify_note = ctk.CTkLabel(card.body, text="", font=self._fonts.tiny,
-                                      text_color=T.TEXT_3, anchor="w", wraplength=210,
-                                      justify="left")
-        self.dify_note.grid(row=2, column=0, sticky="ew", pady=(6, 0))
-        self.dify_note.grid_remove()   # 默认隐藏（grid_remove 记住位置）
 
         test_row = ctk.CTkFrame(card.body, fg_color="transparent")
         test_row.grid(row=3, column=0, sticky="ew", pady=(8, 0))
@@ -227,7 +221,7 @@ class Sidebar(ctk.CTkFrame):
         for w in self.llm_fields.winfo_children():
             w.destroy()
         # 清空所有后端的控件引用（旧控件已销毁，留着会炸）
-        self.llm_entries = {"openai": {}, "ollama": {}, "dify": {}}
+        self.llm_entries = {"openai": {}, "ollama": {}}
         self._active_backend = backend
         parent = self.llm_fields
 
@@ -247,12 +241,7 @@ class Sidebar(ctk.CTkFrame):
             self.llm_entries[backend][key] = e
             return e
 
-        if backend == "dify":
-            _add_label("llm.dify_url")
-            _add_entry("dify_api_url", "https://api.dify.ai/v1")
-            _add_label("llm.api_key")
-            _add_entry("dify_api_key", secret=True)
-        elif backend == "ollama":
+        if backend == "ollama":
             # ---- Ollama：只选模型（切到该后端即自动扫描，无需按钮）----
             # 扫描结果走底部状态栏；Base URL 走 settings.json
             self.ollama_model_var = ctk.StringVar(
@@ -398,11 +387,6 @@ class Sidebar(ctk.CTkFrame):
             self.backend_var.set(label)
         self._llm_fields_rebuild(backend)
         self._save_llm(backend)   # 保存新后端（rebuild 后控件已就绪）
-        if backend == "dify":
-            self.dify_note.grid()
-            self.dify_note.configure(text=i18n.t("llm.dify_note"))
-        else:
-            self.dify_note.grid_remove()
         if self._cb.get("on_backend_changed"):
             self._cb["on_backend_changed"](backend)
 
@@ -412,10 +396,7 @@ class Sidebar(ctk.CTkFrame):
     def get_llm_config(self):
         backend = self._current_backend()
         cfg = {"backend": backend}
-        if backend == "dify":
-            cfg["dify_api_url"] = self._entry_value("dify_api_url")
-            cfg["api_key"] = self._entry_value("dify_api_key")
-        elif backend == "ollama":
+        if backend == "ollama":
             cfg["base_url"] = self.get_ollama_base_url()
             cfg["model"] = self.get_ollama_model()
         else:
@@ -445,15 +426,9 @@ class Sidebar(ctk.CTkFrame):
         return self._settings.get(key, "") or ""
 
     def _save_llm(self, backend=None):
-        """只写指定后端自己那份配置，三个后端互不污染。"""
+        """只写指定后端自己那份配置，两个后端互不污染。"""
         backend = backend or self._active_backend
-        if backend == "dify":
-            self._settings.set_many({
-                "llm_backend": backend,
-                "dify_api_url": self._entry_value("dify_api_url"),
-                "dify_api_key": self._entry_value("dify_api_key"),
-            })
-        elif backend == "ollama":
+        if backend == "ollama":
             self._settings.set_many({
                 "llm_backend": backend,
                 "ollama_base_url": self.get_ollama_base_url(),

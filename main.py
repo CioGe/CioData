@@ -21,6 +21,13 @@ def _install_excepthook():
         try:
             import tkinter
             win = tkinter.Toplevel()
+            try:
+                from ui import appicon
+                _ico = appicon.icon_path()
+                if _ico:
+                    win.iconbitmap(_ico)
+            except Exception:
+                pass
             win.title(i18n.t("common.error_title"))
             win.attributes("-topmost", True)
             win.geometry("460x200")

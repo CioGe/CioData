@@ -9,9 +9,9 @@
 
 本模块只做纯逻辑（校验 / 探测 / 读取），不碰 Tk，可被 selfcheck 直接测试。
 
-快照结构 v1：
+快照结构 v2（v3.6 起**不再保存 AI 助手对话**，只保留数据进度）：
   {
-    "v": 1,
+    "v": 2,
     "source": {"kind": "file|sample|databricks",
                "path": "...", "sheet": "...", "limit": 100000, "name": "..."},
     "sql": "编辑器里的文本（哪怕没运行也保留）",
@@ -19,62 +19,32 @@
     "has_result": bool,
     "visible_columns": [...],
     "page": 1,
-    "page_size": 100,
-    "chat_log": [["user", "..."], ["sql", "SELECT ...", ""]],
-    "chat_history": [{"role": "user", "content": "..."}]
+    "page_size": 100
   }
+
+为什么不再存对话：聊天记录是临时上下文，重启后接着聊旧话题反而误导模型
+（表结构可能已经换了），而且会把上百条消息塞进下一次请求，白烧 token。
+v1 快照仍可被读取，chat_log / chat_history 字段直接丢弃。
 """
 
 import os
 
 from data_loader import load_excel, load_csv
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
+# 兼容读取：v1 是带对话的旧结构，升级后只取数据进度，对话字段忽略
+READABLE_VERSIONS = (1, 2)
 MAX_SQL_LEN = 20000
 MAX_COLS = 500
 MAX_PATH_LEN = 2000
 SUPPORTED_EXT = (".xlsx", ".xls", ".csv")
 VALID_KINDS = ("file", "sample", "databricks")
-CHAT_KINDS = ("user", "text", "error", "sql")
-MAX_CHAT_ITEMS = 200
-MAX_HISTORY_ITEMS = 100
-MAX_CHAT_TEXT = 20000
-MAX_TAG_TEXT = 200
-
-
-def _chat_items(raw):
-    """聊天渲染日志：[(kind, str)] 或 [(kind, str, tag)]。
-
-    旧二元组自动升级为三元组（tag=""），保证语言切换重放时不丢兜底标注。
-    """
-    if not isinstance(raw, list):
-        return []
-    out = []
-    for it in raw[:MAX_CHAT_ITEMS]:
-        if isinstance(it, (list, tuple)) and len(it) in (2, 3):
-            kind, text = it[0], it[1]
-            if kind in CHAT_KINDS and isinstance(text, str):
-                tag = it[2] if len(it) == 3 and isinstance(it[2], str) else ""
-                out.append([kind, text[:MAX_CHAT_TEXT], tag[:MAX_TAG_TEXT]])
-    return out
-
-
-def _history_items(raw):
-    """LLM 对话上下文：只允许 [{role, content}]。"""
-    if not isinstance(raw, list):
-        return []
-    out = []
-    for it in raw[:MAX_HISTORY_ITEMS]:
-        if isinstance(it, dict) and it.get("role") in ("user", "assistant"):
-            content = it.get("content")
-            if isinstance(content, str):
-                out.append({"role": it["role"], "content": content[:MAX_CHAT_TEXT]})
-    return out
 
 
 def _str(value, limit=500):
     return value if isinstance(value, str) and len(value) <= limit else (
         value[:limit] if isinstance(value, str) else "")
+
 
 
 def _int(value, default, low, high):
@@ -94,8 +64,6 @@ def empty_session():
         "visible_columns": [],
         "page": 1,
         "page_size": None,
-        "chat_log": [],
-        "chat_history": [],
     }
 
 
@@ -105,7 +73,7 @@ def normalize(raw):
     settings.json 可能被手工改坏、被旧版本写过、或被截断，
     这里必须保证「脏数据 = 不恢复」，绝不能让启动流程崩掉。
     """
-    if not isinstance(raw, dict) or raw.get("v") != SCHEMA_VERSION:
+    if not isinstance(raw, dict) or raw.get("v") not in READABLE_VERSIONS:
         return None
 
     out = empty_session()
@@ -130,8 +98,7 @@ def normalize(raw):
     out["page"] = _int(raw.get("page"), 1, 1, 1000000)
     out["page_size"] = (None if raw.get("page_size") is None
                         else _int(raw.get("page_size"), 100, 1, 1000000))
-    out["chat_log"] = _chat_items(raw.get("chat_log"))
-    out["chat_history"] = _history_items(raw.get("chat_history"))
+    # 旧 v1 快照里的 chat_log / chat_history 故意不搬：对话不跨重启保留
     return out
 
 

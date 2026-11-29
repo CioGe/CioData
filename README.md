@@ -40,7 +40,7 @@ git clone <your-fork-or-this-repo>
 cd CioData
 python launcher.py             # auto-creates .venv, installs deps (mirror fallback), then runs
 # or: double-click run.bat (Windows)
-python selfcheck.py            # core self-checks (252 items)
+python selfcheck.py            # core self-checks (293 items)
 ```
 
 `launcher.py` uses your **system Python** (3.9–3.12 recommended; 3.12 best for `customtkinter`), creates a local `.venv`, installs `requirements.txt` with mirror fallback, and starts the app.
@@ -59,7 +59,7 @@ To connect Databricks on the source build, double-click **`install_databricks.ba
 | 📊 **Dashboard** | Switch to a 16:9 canvas: drag chart / pivot / KPI tiles anywhere, snap to grid, resize freely; layout follows the window and persists |
 | 🤖 AI Chat | Natural language → SQL, one-click "Adopt & Run" or "Adopt only" |
 | 🧩 **SQL Snippet Storage** | **10 slots by default** on the top-right (adjustable 1–50): name display + edit popup + adopt into editor |
-| 🧠 AI Backend | OpenAI-compatible API / local Ollama / Dify, three isolated backends |
+| 🧠 AI Backend | OpenAI-compatible API / local Ollama, two isolated backends |
 | 🧩 Semantic Layer | YAML-defined business logic; LLM emits intent JSON only, SQL compiled deterministically; automatic tagged fallback |
 | 👁️ Visible Fields | Toggle columns to show; view-only, never touches data |
 | 🔄 **Session Restore** | Reopen and continue where you left off: data source, SQL (editor + last executed), checked columns, page, page size and AI chat |
@@ -77,7 +77,9 @@ The top-right panel offers **10 snippet slots** by default to stash frequently-u
 
 Persisted in `settings.json` → `sql_snippets` / `sql_snippet_slots`; survives restarts.
 
-### New: Dashboard Page (v3.5)
+### New: Dashboard Page (v3.5, enhanced in v3.6)
+
+> **v3.6**: tiles draw **no border by default** — click one to reveal the border plus the `✥` drag / `✕` delete / `◢` resize affordances. The chart dialog now shows a **live preview** where you can click a bar or slice to recolor it, and lets you set title alignment, title font/size and table font/size. PPT export loses the card borders and inherits those styles.
 
 The `📊 Dashboard` / `← Data` toggle at the top-left of the title bar is a single button: click it to switch between the two pages. The original page is now called the **Data page** (fetch the data); the new one is the **Dashboard** (look at it).
 
@@ -95,7 +97,7 @@ The `📊 Dashboard` / `← Data` toggle at the top-left of the title bar is a s
 
 Every column offered in those dialogs is **exactly what the Data page is showing right now** (SQL result ∩ sidebar selection) and updates live. Uncheck a column on the Data page and it disappears from the dialogs, while existing tiles report "column missing" instead of crashing.
 
-**Drag and resize.** Drag anywhere on a tile's title bar to move it, drag the `◢` handle at the bottom-right to resize. Drop positions **snap to the grid**, so tiles never sit half a cell off. A tile's grid coordinates are the single source of truth; rendering multiplies them by the current scale, which is why layout stays aligned at any window size. Double-click a title to reconfigure, click `✕` to delete.
+**Select, drag, resize.** Tiles draw **no border by default**, keeping the canvas clean; click a tile and it lights up with a 1 px accent border plus three affordances — `✥` (drag, top-left), `✕` (delete, top-right), `◢` (resize, bottom-right). Clicking empty canvas or another tile hides them again. Drag the title bar or `✥`; drop positions **snap to the grid**, so tiles never sit half a cell off. A tile's grid coordinates are the single source of truth; rendering multiplies them by the current scale, which is why layout stays aligned at any window size. Double-click a title to reconfigure.
 
 **Value tile filter semantics:** comparison operators (equals / greater than / greater-or-equal / less than / less-or-equal / not equal) **filter rows first, then aggregate** — they do not merely count rows. "Sum of sales where sales > 200" selects the rows above 200, then sums their sales. With the count aggregation you can switch to text matching instead: exact match / contains / does not contain. In percentage mode a zero denominator is reported as an error rather than silently drawn as 100%.
 
@@ -106,12 +108,14 @@ Every column offered in those dialogs is **exactly what the Data page is showing
 - **Sort / Top N / Filters**: ascending or descending by value, top N only, stackable dimension filters
 - **Legend grouping**: pick a Legend column and the chart splits into series automatically
 - **Never draws a broken chart**: scatter requires numeric axes and says so when you pick a text column; pie uses only the first series and mentions it in the hint
+- **Live preview + per-element colors**: the dialog paints the real chart and repaints within ~0.1 s of any change; click a bar / slice / line to select it, then use a swatch, `#RRGGBB`, or the system picker (single series recolors that element, multiple series recolors the whole series)
+- **Style options**: title alignment (left / center / right), title font and size, in-chart text font and size
 
 **Layout persistence.** Tile positions, sizes and configs (plain JSON, no UI objects) live in `settings.json` → `dashboard_layout` and come back on restart. Switching language or theme snapshots and restores the layout too.
 
 **The chart button on the Data page is gone**: the `📊 Chart` button above the results table and its whole callback chain have been removed. Charting now happens on the Dashboard only.
 
-**One-click PPT export.** `⤓ Export PPT` in the toolbar turns the whole canvas into **a single 16:9 `.pptx` slide**. Every tile becomes a **native PowerPoint object** — KPIs are text boxes, pivots are real tables, charts are real charts (right-click → *Edit Data* still works). It is **not a screenshot pasted onto the slide**, so each card, each label and each bar can be selected, retyped and recoloured individually. Pivot tables that would overflow their card are truncated to the available height with a trailing `…`. If the target file is already open in PowerPoint you get a friendly "close it and retry" message.
+**One-click PPT export.** `⤓ Export PPT` in the toolbar turns the whole canvas into **a single 16:9 `.pptx` slide**. Every tile becomes a **native PowerPoint object** — KPIs are text boxes, pivots are real tables, charts are real charts (right-click → *Edit Data* still works). It is **not a screenshot pasted onto the slide**, so each card, each label and each bar can be selected, retyped and recoloured individually. Pivot tables that would overflow their card are truncated to the available height with a trailing `…`. Card backgrounds are exported **without borders**, and title alignment / font / size plus table font and size carry over. If the target file is already open in PowerPoint you get a friendly "close it and retry" message.
 
 Numbers over 10,000 are abbreviated (1.2K / 1.2M / 1.3B in English, 1.2万 / 1.3亿 in Chinese); large scatter data is evenly sampled with the sample size shown in the hint bar.
 
@@ -184,7 +188,7 @@ Load one and ask in plain language, e.g. *"top 10 products by profit in Beijing"
 | customtkinter | Desktop UI |
 | Pillow | Image / icon |
 | databricks-sql-connector | Databricks (built-in in portable) |
-| Ollama / Dify (optional external services) | AI backends |
+| Ollama (optional external service) | Local model backend |
 
 ---
 
@@ -208,25 +212,27 @@ CioData/
 ├── settings.py          # settings.json persistence
 ├── session.py           # session snapshot validation / source probe / re-read
 ├── semantic_layer.py    # YAML load / intent validation / deterministic SQL compile
-├── i18n.py              # zh/en UI strings (323 fully-paired keys)
+├── i18n.py              # zh/en UI strings (343 fully-paired keys)
 ├── data_loader.py       # Excel/CSV/Databricks loading
 ├── sql_engine.py        # in-memory SQLite engine + read-only checks + timeout
 ├── charting.py          # chart engine: column profiling, smart defaults, Figure building
 ├── dashboard.py         # dashboard logic: grid snapping / KPI / pivot / chart series (UI-free)
-├── llm_client.py        # OpenAI-compatible / Dify client + Ollama model scan
+├── llm_client.py        # OpenAI-compatible client + Ollama model scan
 ├── ui/                  # CustomTkinter UI
 │   ├── app.py           # main window (two-page switch, language-switch rebuild, session restore)
 │   ├── sidebar.py       # left config panel
 │   ├── workspace.py     # SQL editor + results table
 │   ├── dashboard_page.py    # dashboard: 16:9 canvas + dashed grid + drag/resize + tile host
-│   ├── dashboard_dialogs.py # dashboard dialogs: chart / pivot / value / multi-pick
+│   ├── dashboard_dialogs.py # dashboard dialogs: chart / pivot / value / multi-pick (live preview + colors)
+│   ├── dash_chart.py    # shared chart painter for tiles and the preview (per-element colors)
+│   ├── appicon.py       # takes over the title-bar icon (drops customtkinter's logo)
 │   ├── chat_panel.py    # AI chat + semantic entry + chat/log tabs
 │   ├── run_log_view.py  # collapsible run-log cards
 │   ├── sql_snippets.py  # SQL snippet storage (10 slots by default, adjustable)
 │   ├── sql_editor.py    # line-numbered highlighted editor
 │   ├── data_table.py    # paginated sortable table
 │   └── ...
-├── selfcheck.py         # core self-checks (252 items)
+├── selfcheck.py         # core self-checks (293 items)
 ├── generate_sample.py   # Chinese sample-data generator
 ├── generate_sample_en.py# English sample-data generator
 ├── assets/              # icon (icon.png / icon.ico)
@@ -288,6 +294,6 @@ CioData stands on the shoulders of giants. Thanks to these open-source projects 
 | Pillow | Image / icon | HPND |
 | requests | HTTP client | Apache-2.0 |
 | databricks-sql-connector | Databricks | Apache-2.0 |
-| Ollama / Dify (optional external services) | AI backends | their own licenses |
+| Ollama (optional external service) | Local model backend | its own license |
 
 None of these projects re-distribute their source with this repository; copies bundled inside the portable build remain the property of their respective authors, with license texts included.

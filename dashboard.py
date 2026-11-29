@@ -688,6 +688,44 @@ def _sort_key(values, i):
 # ============================================================
 # 组件模型 / 布局
 # ============================================================
+def _style_defaults():
+    """图表 / 透视表共用的外观默认值（v3.6 起可配置）。"""
+    return {
+        "title_align": "left",   # left / center / right
+        "title_font": "",        # "" = 跟随界面字体
+        "title_size": 10,
+        "body_font": "",         # 图内文字 / 表格文字
+        "body_size": 9,
+    }
+
+
+TITLE_ALIGNS = ("left", "center", "right")
+_FONT_KEYS = ("title_font", "body_font")
+
+
+def style_of(spec):
+    """把 spec 里的外观字段洗成可靠值（界面、预览、PPT 导出都读这一份）。"""
+    spec = spec if isinstance(spec, dict) else {}
+    align = spec.get("title_align")
+    out = {
+        "title_align": align if align in TITLE_ALIGNS else "left",
+        "title_font": "",
+        "body_font": "",
+        "title_size": 10,
+        "body_size": 9,
+    }
+    for k in _FONT_KEYS:
+        v = spec.get(k)
+        if isinstance(v, str) and 0 < len(v) <= 64:
+            out[k] = v
+    for k in ("title_size", "body_size"):
+        try:
+            out[k] = max(6, min(40, int(spec.get(k))))
+        except Exception:
+            pass
+    return out
+
+
 def default_value_spec():
     return {
         "kind": "abs",
@@ -712,6 +750,7 @@ def default_chart_spec():
         "filters": [],
         "sort": "desc",
         "top_n": 0,
+        **_style_defaults(),
     }
 
 
@@ -722,6 +761,7 @@ def default_pivot_spec():
         "values": [],
         "filters": [],
         "show_totals": True,
+        **_style_defaults(),
     }
 
 

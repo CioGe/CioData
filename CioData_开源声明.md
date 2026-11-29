@@ -20,7 +20,7 @@ CioData 是一个本地运行的桌面小工具（Python + CustomTkinter + Tkint
 | 特性 | 说明 |
 |---|---|
 | 纯本地运行 | 数据不出本机，程序本身无任何遥测、不上报 |
-| AI 接入任选 | OpenAI 兼容 API / Ollama 本地模型 / Dify，三种后端配置互不污染 |
+| AI 接入任选 | OpenAI 兼容 API / Ollama 本地模型，两种后端配置互不污染 |
 | Databricks 只读 | 内置连接器 + 严格只读校验（拦截写操作、堆叠语句、注释绕过、CTE 夹带） |
 | 零安装便携版 | 自带 Python 3.12 运行时，解压即用，U 盘可携带 |
 | 中英双语 | 界面 226 键全量配对、一键切换；AI 提示词中英文各自独立（system_prompt / system_prompt_en） |
@@ -62,7 +62,7 @@ CioData 站在巨人的肩膀上，感谢以下开源项目（各依赖以其自
 | Pillow | 图像 / 图标 | HPND |
 | requests | HTTP 客户端 | Apache-2.0 |
 | databricks-sql-connector | Databricks 连接 | Apache-2.0 |
-| Ollama / Dify（可选外部服务） | AI 后端 | 各自官方许可 |
+| Ollama（可选外部服务） | 本地模型后端 | 各自官方许可 |
 
 以上项目均未随本仓库再分发其源码；便携版中包含的副本，其版权归各自作者所有，
 相应的许可证文本已随附（`runtime/` 内）。

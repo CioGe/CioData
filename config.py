@@ -111,12 +111,10 @@ DEFAULT_SQL = "SELECT * FROM df LIMIT 100"
 LLM_BACKENDS = {   # key -> i18n键
     "openai": "llm.backend.openai",
     "ollama": "llm.backend.ollama",
-    "dify": "llm.backend.dify",
 }
 LLM_PRESETS = {
     "openai": {"base_url": "https://api.openai.com/v1", "model": "gpt-4o-mini"},
     "ollama": {"base_url": "http://localhost:11434/v1", "model": "qwen2.5"},
-    "dify":   {"base_url": "", "model": ""},
 }
 
 # ---------- SQL 执行超时（秒） ----------

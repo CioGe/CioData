@@ -92,7 +92,7 @@ def _rgb(t):
     return RGBColor(t[0], t[1], t[2])
 
 
-def _set_font(run, size, bold=False, color=C_TEXT):
+def _set_font(run, size, bold=False, color=C_TEXT, font=None):
     """设置字号 / 字体 / 颜色，并把中文（东亚）字形也指到同一套字体。
 
     python-pptx 的 font.name 只写 a:latin，中文会掉回宋体；
@@ -101,10 +101,11 @@ def _set_font(run, size, bold=False, color=C_TEXT):
     from pptx.util import Pt
     from pptx.oxml.ns import qn
 
+    face = (font or "").strip() or FONT
     f = run.font
     f.size = Pt(max(PT_MIN, min(PT_MAX, size)))
     f.bold = bold
-    f.name = FONT
+    f.name = face
     f.color.rgb = _rgb(color)
 
     rPr = run._r.get_or_add_rPr()
@@ -116,7 +117,7 @@ def _set_font(run, size, bold=False, color=C_TEXT):
             latin.addnext(ea)
         else:
             rPr.append(ea)
-    ea.set("typeface", FONT)
+    ea.set("typeface", face)
 
 
 def _textbox(slide, left, top, width, height, anchor_middle=False):
@@ -137,18 +138,47 @@ def _textbox(slide, left, top, width, height, anchor_middle=False):
     return box
 
 
-def _write(tf, lines, first=True):
+def _write(tf, lines, first=True, font=None, align=None):
     """lines: [(text, size, bold, color)]，第一行复用已有的空段落。"""
     for i, (text, size, bold, color) in enumerate(lines):
         p = tf.paragraphs[0] if (first and i == 0) else tf.add_paragraph()
+        if align is not None:
+            try:
+                p.alignment = align
+            except Exception:
+                pass
         run = p.add_run()
         run.text = str(text)
-        _set_font(run, size, bold, color)
+        _set_font(run, size, bold, color, font)
+
+
+def _pp_align(key):
+    from pptx.enum.text import PP_ALIGN
+    return {"center": PP_ALIGN.CENTER,
+            "right": PP_ALIGN.RIGHT}.get(key, PP_ALIGN.LEFT)
+
+
+def _hex_rgb(color):
+    """'#RRGGBB' → RGBColor；脏值返回 None（不设颜色就用主题色）。"""
+    if not isinstance(color, str):
+        return None
+    c = color.strip()
+    if len(c) != 7 or not c.startswith("#"):
+        return None
+    try:
+        int(c[1:], 16)
+    except ValueError:
+        return None
+    return _rgb((int(c[1:3], 16), int(c[3:5], 16), int(c[5:7], 16)))
 
 
 def _card(slide, left, top, width, height):
-    """卡片底：白底 + 细边框 + 小圆角，用来承载图表 / 表格 / 数值。"""
-    from pptx.util import Inches, Pt
+    """卡片底：白底、无边框、小圆角，用来承载图表 / 表格 / 数值。
+
+    刻意不画边框（v3.6）：界面里卡片默认也是无边框的，导出要和屏幕一致，
+    白色底只是为了让图表 / 表格落在纯白背景上，不是为了框住内容。
+    """
+    from pptx.util import Inches
     from pptx.enum.shapes import MSO_SHAPE
 
     shp = slide.shapes.add_shape(
@@ -160,18 +190,20 @@ def _card(slide, left, top, width, height):
         pass
     shp.fill.solid()
     shp.fill.fore_color.rgb = _rgb(C_WHITE)
-    shp.line.color.rgb = _rgb(C_BORDER)
-    shp.line.width = Pt(0.75)
+    shp.line.fill.background()
     shp.shadow.inherit = False
     if shp.has_text_frame:
         shp.text_frame.text = ""
     return shp
 
 
-def _card_title(slide, left, top, width, text):
+def _card_title(slide, left, top, width, text, spec=None):
+    """卡片标题：位置（居左/中/右）、字体、字号都跟配置走。"""
+    st = DB.style_of(spec)
     box = _textbox(slide, left + CARD_PAD, top + 0.08,
                    max(0.6, width - CARD_PAD * 2), HEAD_H - 0.08)
-    _write(box.text_frame, [(text, PT_TITLE, False, C_TEXT_2)])
+    _write(box.text_frame, [(text, st["title_size"], False, C_TEXT_2)],
+           font=st["title_font"], align=_pp_align(st["title_align"]))
     return box
 
 
@@ -287,8 +319,11 @@ def _add_pivot(slide, tile, df, lang, left, top, width, height):
 
     # PowerPoint 的表格行高是「下限」：内容换行会把行撑高，行数多了整张表会溢出卡片。
     # 按可用高度先截断，末尾留一行省略号说明「还有更多」。
-    HDR_H = 0.38
-    MIN_ROW_H = 0.26
+    # 字号由配置决定，行高下限跟着字号走，否则大字号会被压掉半截。
+    st = DB.style_of(spec)
+    body_pt = max(PT_MIN, min(PT_MAX, float(st["body_size"])))
+    HDR_H = max(0.34, body_pt * 1.6 / 72 + 0.06)
+    MIN_ROW_H = max(0.20, body_pt * 1.5 / 72 + 0.04)
     avail_h = max(0.4, body_h - HDR_H)
     max_body = max(1, int(avail_h / MIN_ROW_H))
     if len(rows) > max_body:
@@ -297,10 +332,11 @@ def _add_pivot(slide, tile, df, lang, left, top, width, height):
     n_body = len(rows)
     n_rows = n_body + 1
     # 行少时把行高提到 0.34in 撑一撑，再多就保持紧凑
-    row_h_in = min(0.34, max(MIN_ROW_H, avail_h / max(1, n_body)))
+    row_h_in = min(max(0.34, MIN_ROW_H), max(MIN_ROW_H, avail_h / max(1, n_body)))
     # 表格整体在卡片里垂直居中，避免小表顶着上边、下方空一大片
     top_off = max(0.0, (body_h - (HDR_H + row_h_in * n_body)) / 2)
-    pt = max(PT_MIN, min(10.5, row_h_in * 72 * 0.52))
+    pt = body_pt
+    face = st["body_font"]
 
     shape = slide.shapes.add_table(
         n_rows, len(cols),
@@ -352,7 +388,7 @@ def _add_pivot(slide, tile, df, lang, left, top, width, height):
         p = cell.text_frame.paragraphs[0]
         run = p.add_run()
         run.text = str(name)
-        _set_font(run, pt, True, C_TEXT)
+        _set_font(run, pt, True, C_TEXT, face)
 
     # 数据行
     for ri, row in enumerate(rows, start=1):
@@ -367,7 +403,7 @@ def _add_pivot(slide, tile, df, lang, left, top, width, height):
             p = cell.text_frame.paragraphs[0]
             run = p.add_run()
             run.text = str(row[ci]) if ci < len(row) else ""
-            _set_font(run, pt, is_total, C_TEXT if not is_total else C_TEXT_2)
+            _set_font(run, pt, is_total, C_TEXT if not is_total else C_TEXT_2, face)
 
 
 def _add_chart(slide, tile, df, lang, left, top, width, height):
@@ -421,10 +457,14 @@ def _add_chart(slide, tile, df, lang, left, top, width, height):
         return
 
     chart = gf.chart
+    st = DB.style_of(spec)
+    face = st["body_font"] or FONT
+    fs = max(PT_MIN, min(PT_MAX, float(st["body_size"])))
+    small = max(PT_MIN, fs - 1)
     try:
         chart.has_title = False
-        chart.font.size = Pt(8)
-        chart.font.name = FONT
+        chart.font.size = Pt(small)
+        chart.font.name = face
         chart.font.color.rgb = _rgb(C_TEXT_2)
     except Exception:
         pass
@@ -435,7 +475,8 @@ def _add_chart(slide, tile, df, lang, left, top, width, height):
         if multi:
             chart.legend.position = XL_LEGEND_POSITION.BOTTOM
             chart.legend.include_in_layout = False
-            chart.legend.font.size = Pt(8)
+            chart.legend.font.size = Pt(small)
+            chart.legend.font.name = face
     except Exception:
         pass
 
@@ -445,18 +486,62 @@ def _add_chart(slide, tile, df, lang, left, top, width, height):
             plot.gap_width = 60
             plot.has_data_labels = len(series) == 1 and len(x_labels) <= 12
             if plot.has_data_labels:
-                plot.data_labels.font.size = Pt(8)
-                plot.data_labels.font.name = FONT
+                plot.data_labels.font.size = Pt(small)
+                plot.data_labels.font.name = face
                 plot.data_labels.number_format = "0.##"
                 plot.data_labels.number_format_is_linked = False
         elif ctype == "pie":
             plot.has_data_labels = True
             plot.data_labels.show_percentage = True
             plot.data_labels.show_value = False
-            plot.data_labels.font.size = Pt(8)
-            plot.data_labels.font.name = FONT
+            plot.data_labels.font.size = Pt(small)
+            plot.data_labels.font.name = face
     except Exception:
         pass
+
+    _apply_chart_colors(chart, spec, ctype)
+
+
+def _apply_chart_colors(chart, spec, ctype):
+    """把用户在配置里挑的色应用到 PPT 原生图表上（没挑就保持主题色）。"""
+    colors = spec.get("colors") or {}
+    if not isinstance(colors, dict) or not colors:
+        return
+    try:
+        nser = len(list(chart.series))
+    except Exception:
+        return
+    for i in range(nser):
+        try:
+            s = chart.series[i]
+        except Exception:
+            continue
+        s_rgb = _hex_rgb(colors.get(f"s{i}"))
+        if s_rgb is not None:
+            try:
+                if ctype == "line":
+                    s.format.line.color.rgb = s_rgb
+                else:
+                    s.format.fill.solid()
+                    s.format.fill.fore_color.rgb = s_rgb
+            except Exception:
+                pass
+        # 单系列时允许逐个元素上色（柱子 / 扇区）
+        if ctype in ("bar", "pie") and nser <= 1:
+            try:
+                npts = len(list(s.points))
+            except Exception:
+                npts = 0
+            for j in range(npts):
+                rgb = _hex_rgb(colors.get(f"i{j}"))
+                if rgb is None:
+                    continue
+                try:
+                    pt = s.points[j]
+                    pt.format.fill.solid()
+                    pt.format.fill.fore_color.rgb = rgb
+                except Exception:
+                    pass
 
 
 # ============================================================
@@ -504,7 +589,8 @@ def export_deck(path, layout, df, lang="zh", title=None):
                 DB._i(tile.get("gw", DB.MIN_W)), DB._i(tile.get("gh", DB.MIN_H)))
 
             _card(slide, left, top, width, height)
-            _card_title(slide, left, top, width, DB.tile_title(tile, lang))
+            _card_title(slide, left, top, width, DB.tile_title(tile, lang),
+                        tile.get("spec"))
 
             if kind == DB.TILE_VALUE:
                 _add_value(slide, tile, df, lang, left, top, width, height)

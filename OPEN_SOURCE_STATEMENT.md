@@ -16,7 +16,7 @@ Key features:
 | Feature | Description |
 |---|---|
 | Local-first | Data never leaves your machine; the app has no telemetry and reports nothing |
-| Pluggable AI | OpenAI-compatible API / local Ollama models / Dify — three backends, isolated configs |
+| Pluggable AI | OpenAI-compatible API / local Ollama models — two backends, isolated configs |
 | Databricks read-only | Built-in connector + strict read-only validation (blocks writes, stacked statements, comment bypass, CTE smuggling) |
 | Zero-install portable | Bundled Python 3.12 runtime, extract-and-run, USB-portable |
 | Bilingual | UI fully paired (226 zh/en keys), one-click switch; **separate zh/en AI prompts** (`system_prompt` / `system_prompt_en`) |
@@ -56,7 +56,7 @@ CioData stands on the shoulders of giants. Thanks to these open-source projects 
 | Pillow | Image / icon | HPND |
 | requests | HTTP client | Apache-2.0 |
 | databricks-sql-connector | Databricks connection | Apache-2.0 |
-| Ollama / Dify (optional external services) | AI backends | Their respective licenses |
+| Ollama (optional external service) | Local model backend | Its own license |
 
 None of these projects' source is redistributed in this repository; copies bundled in the portable build remain the property of their respective authors, and the corresponding license texts are included (`runtime/`).
 

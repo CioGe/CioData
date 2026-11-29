@@ -20,6 +20,7 @@ from tkinter import ttk, filedialog
 import customtkinter as ctk
 
 from . import theme as T
+from . import dash_chart as DC
 from .widgets import FontsHolder, PrimaryButton, SubtleButton, GhostButton
 from . import dashboard_dialogs as DLG
 import dashboard as DB
@@ -30,6 +31,18 @@ _HEAD_H = 26
 
 def _fonts():
     return FontsHolder.get()
+
+
+def _chart_style():
+    """图表配色跟当前主题走，但只影响图内元素，不改窗口底色。"""
+    idx = 0 if ctk.get_appearance_mode() == "Light" else 1
+    return {
+        "surface": T.SURFACE[idx],
+        "text": T.TEXT[idx],
+        "muted": T.TEXT_2[idx],
+        "grid": T.BORDER[idx],
+        "lang": i18n.current(),
+    }
 
 
 # ============================================================
@@ -112,6 +125,23 @@ class DashboardPage(ctk.CTkFrame):
         if self._on_change:
             self._on_change(self.get_layout())
 
+    # ---------- 选中 ----------
+    def select_tile(self, tile):
+        """点了某个卡片：只有它显示边框和操作提示，其余全部收起。"""
+        changed = False
+        for t in self.canvas.tiles:
+            want = (t is tile)
+            if t.selected != want:
+                t.set_selected(want)
+                changed = True
+        if changed:
+            self._status(i18n.t("dash.tile_hint"))
+
+    def deselect_all(self):
+        for t in self.canvas.tiles:
+            if t.selected:
+                t.set_selected(False)
+
     # ---------- 布局 ----------
     def load_layout(self, layout):
         lay = DB.sanitize_layout(layout or {})
@@ -176,8 +206,10 @@ class DashboardPage(ctk.CTkFrame):
         tiles = self.canvas.tiles_spec()
         gx, gy, gw, gh = DB.find_free_slot(tiles, gw, gh)
         tile = DB.make_tile(kind, spec=spec, gx=gx, gy=gy, gw=gw, gh=gh)
-        self.canvas.add_tile(tile)
+        w = self.canvas.add_tile(tile)
         self._sync_empty()
+        # 新插入的卡片默认选中，用户马上能看到「✥ / ✕ / ◢」三个提示
+        self.select_tile(w)
         self.commit()
 
     def _check_data(self):
@@ -290,6 +322,9 @@ class _Canvas(ctk.CTkFrame):
         self._bg = tk.Canvas(self, highlightthickness=0, bd=0, bg=T.resolve(T.SURFACE))
         self._bg.place(x=0, y=0, relwidth=1, relheight=1)
         self.bind("<Configure>", self._on_configure)
+        # 点画布空白处 = 取消选中，所有边框与操作提示一起隐藏
+        self._bg.bind("<Button-1>", lambda _e: self.page.deselect_all())
+        self.bind("<Button-1>", lambda _e: self.page.deselect_all())
 
     # ---------- 尺寸 ----------
     def _on_configure(self, event):
@@ -391,22 +426,31 @@ class DashboardTile(tk.Frame):
     刻意用原生 tk.Frame 而不是 CTkFrame：customtkinter 的 place() 禁止传
     width/height（要求写进构造函数），而本页面的组件尺寸随画布缩放实时变化，
     必须能在 place 时直接指定宽高。内部子控件仍用 CTk，外观不受影响。
+
+    选中态（v3.6）：默认**不画边框**，页面保持干净；点一下某个卡片才出现
+    1px 强调色边框 + 左上「✥ 拖动」+ 右上「✕ 删除」+ 右下「◢ 缩放」三个提示。
+    点画布空白处或点别的卡片，这些提示立刻收回去。导出 PPT 时同样不带边框。
     """
 
     def __init__(self, master, page, tile):
         super().__init__(master, bg=T.resolve(T.SURFACE), bd=0,
-                         highlightthickness=1,
-                         highlightbackground=T.resolve(T.BORDER),
+                         highlightthickness=0,
+                         highlightbackground=T.resolve(T.ACCENT),
                          highlightcolor=T.resolve(T.ACCENT))
         self.page = page
         self.tile = tile
         self._fonts = _fonts()
         self._drag = None
         self._resize = None
+        self._selected = False
 
         self.head = ctk.CTkFrame(self, fg_color=T.resolve(T.SURFACE), height=_HEAD_H)
         self.head.pack(fill="x", padx=6, pady=(3, 0))
         self.head.pack_propagate(False)
+        # 拖动提示：只有选中时才露出来，平时标题直接顶到左边
+        self.grip = ctk.CTkLabel(self.head, text="✥", font=self._fonts.tiny,
+                                 text_color=T.ACCENT, width=14,
+                                 cursor="fleur", fg_color=T.resolve(T.SURFACE))
         self.title_label = ctk.CTkLabel(
             self.head, text=self._title(), font=self._fonts.tiny,
             text_color=T.TEXT_2, anchor="w", fg_color=T.resolve(T.SURFACE))
@@ -414,18 +458,15 @@ class DashboardTile(tk.Frame):
         self.del_btn = ctk.CTkLabel(self.head, text="✕", font=self._fonts.tiny,
                                     text_color=T.TEXT_3, width=18, cursor="hand2",
                                     fg_color=T.resolve(T.SURFACE))
-        self.del_btn.pack(side="right")
         self.del_btn.bind("<Button-1>", lambda _e: self._delete())
         self.del_btn.bind("<Enter>", lambda _e: self.del_btn.configure(text_color=T.ERROR))
         self.del_btn.bind("<Leave>", lambda _e: self.del_btn.configure(text_color=T.TEXT_3))
 
-        for w in (self.head, self.title_label):
+        for w in (self.head, self.title_label, self.grip):
             w.bind("<ButtonPress-1>", self._drag_start)
             w.bind("<B1-Motion>", self._drag_move)
             w.bind("<ButtonRelease-1>", self._drag_end)
             w.bind("<Double-Button-1>", lambda _e: self.edit())
-        self.title_label.bind("<Enter>", lambda _e: self._highlight(True))
-        self.title_label.bind("<Leave>", lambda _e: self._highlight(False))
 
         self.body = ctk.CTkFrame(self, fg_color=T.resolve(T.SURFACE))
         self.body.pack(fill="both", expand=True, padx=3, pady=(0, 3))
@@ -433,18 +474,59 @@ class DashboardTile(tk.Frame):
         self.handle = ctk.CTkLabel(self, text="◢", font=self._fonts.tiny,
                                    text_color=T.TEXT_3, cursor="size_nw_se",
                                    fg_color=T.resolve(T.SURFACE))
-        self.handle.place(relx=1.0, rely=1.0, anchor="se", x=-1, y=-1)
         self.handle.bind("<ButtonPress-1>", self._resize_start)
         self.handle.bind("<B1-Motion>", self._resize_move)
         self.handle.bind("<ButtonRelease-1>", self._resize_end)
 
         self.render()
+        self._apply_title_style()
+        self._bind_select()
 
-    def _highlight(self, on):
+    # ---------- 选中态 ----------
+    def _bind_select(self, w=None):
+        """把「点我 = 选中我」挂到卡片和它的所有后代控件上。
+
+        子控件（Treeview / matplotlib 画布 / 标签）不会把点击冒泡给父控件，
+        所以只能递归绑；用 add="+" 保证不覆盖控件自己的绑定。
+        """
+        w = w if w is not None else self
         try:
-            self.configure(highlightbackground=T.resolve(T.ACCENT if on else T.BORDER))
+            w.bind("<Button-1>", self._on_click, add="+")
         except Exception:
             pass
+        for c in w.winfo_children():
+            self._bind_select(c)
+
+    def _on_click(self, _event=None):
+        self.page.select_tile(self)
+
+    def _bind_new_body_children(self):
+        for c in self.body.winfo_children():
+            self._bind_select(c)
+
+    def set_selected(self, on):
+        """显示 / 收起边框与三个操作提示。重复调用幂等。"""
+        on = bool(on)
+        self._selected = on
+        try:
+            self.configure(highlightthickness=1 if on else 0)
+        except Exception:
+            pass
+        try:
+            if on:
+                self.grip.pack(side="left", padx=(2, 4), before=self.title_label)
+                self.del_btn.pack(side="right")
+                self.handle.place(relx=1.0, rely=1.0, anchor="se", x=-1, y=-1)
+            else:
+                self.grip.pack_forget()
+                self.del_btn.pack_forget()
+                self.handle.place_forget()
+        except Exception:
+            pass
+
+    @property
+    def selected(self):
+        return self._selected
 
     # ---------- 几何 ----------
     def reposition(self):
@@ -464,8 +546,8 @@ class DashboardTile(tk.Frame):
             self.lift()
         except Exception:
             pass
+        self.page.select_tile(self)
         self._drag = (event.x_root, event.y_root, self.tile["gx"], self.tile["gy"])
-        self._highlight(True)
 
     def _drag_move(self, event):
         if not self._drag:
@@ -486,7 +568,6 @@ class DashboardTile(tk.Frame):
         if not self._drag:
             return
         self._drag = None
-        self._highlight(False)
         self.page.commit()
 
     def _resize_start(self, event):
@@ -494,8 +575,8 @@ class DashboardTile(tk.Frame):
             self.lift()
         except Exception:
             pass
+        self.page.select_tile(self)
         self._resize = (event.x_root, event.y_root, self.tile["gw"], self.tile["gh"])
-        self._highlight(True)
 
     def _resize_move(self, event):
         if not self._resize:
@@ -516,17 +597,38 @@ class DashboardTile(tk.Frame):
         if not self._resize:
             return
         self._resize = None
-        self._highlight(False)
         self.render()
         self.page.commit()
 
     # ---------- 内容 ----------
+    def _spec(self):
+        return self.tile.get("spec") or {}
+
     def _title(self):
         return DB.tile_title(self.tile, i18n.current())
+
+    def _apply_title_style(self):
+        """标题的对齐 / 字体 / 字号来自配置，卡片和 PPT 导出都用这一份。"""
+        spec = self._spec()
+        fam = spec.get("title_font") or self._fonts.ui_family
+        align = spec.get("title_align")
+        if align not in DC.TITLE_ALIGNS:
+            align = "left"
+        try:
+            self.title_label.configure(
+                font=ctk.CTkFont(family=fam, size=DC.title_size(spec)),
+                anchor={"left": "w", "center": "center", "right": "e"}[align])
+        except Exception:
+            pass
 
     def clear_body(self):
         for w in self.body.winfo_children():
             w.destroy()
+        # 新画的控件要等 render() 跑完才存在，所以放到空闲回调里挂「点我即选中」
+        try:
+            self.after_idle(self._bind_new_body_children)
+        except Exception:
+            pass
 
     def render(self):
         pass
@@ -537,19 +639,24 @@ class DashboardTile(tk.Frame):
             self.title_label.configure(text=self._title())
         except Exception:
             pass
+        self._apply_title_style()
 
     def apply_theme(self):
         try:
             self.configure(bg=T.resolve(T.SURFACE),
-                           highlightbackground=T.resolve(T.BORDER))
+                           highlightbackground=T.resolve(T.ACCENT))
             self.head.configure(fg_color=T.resolve(T.SURFACE))
             self.body.configure(fg_color=T.resolve(T.SURFACE))
             self.title_label.configure(fg_color=T.resolve(T.SURFACE))
+            self.grip.configure(fg_color=T.resolve(T.SURFACE))
             self.del_btn.configure(fg_color=T.resolve(T.SURFACE))
             self.handle.configure(fg_color=T.resolve(T.SURFACE))
         except Exception:
             pass
         self.render()
+        self._apply_title_style()
+        # 主题切换会重建内容，选中态跟着收回去，避免边框配不上新底色
+        self.set_selected(self._selected)
 
     def _delete(self):
         self.page.canvas.remove_tile(self)
@@ -628,7 +735,7 @@ class ChartTile(DashboardTile):
         fig.patch.set_facecolor(T.resolve(T.SURFACE))
         ax = fig.add_subplot(111)
         try:
-            _draw_chart(ax, fig, data, spec.get("ctype", "bar"))
+            DC.draw_chart(ax, fig, data, spec, _chart_style())
         except Exception as e:
             ctk.CTkLabel(self.body, text=i18n.t("dash.chart.render_failed", err=e),
                          font=self._fonts.tiny, text_color=T.ERROR,
@@ -647,6 +754,7 @@ class ChartTile(DashboardTile):
             self.tile["spec"] = res
             self.render()
             self.title_label.configure(text=self._title())
+            self._apply_title_style()
             self.page.commit()
 
 
@@ -670,20 +778,25 @@ class PivotTile(DashboardTile):
         wrap.grid_rowconfigure(0, weight=1)
         wrap.grid_columnconfigure(0, weight=1)
 
+        # 每个卡片一套独立样式名：ttk 样式是全局的，两张表字体不同时不互相覆盖
+        fam = spec.get("body_font") or self._fonts.ui_family
+        size = DC.body_size(spec)
+        sname = f"Dash{id(self)}.Treeview"
         style = ttk.Style()
         try:
-            style.configure("Dash.Treeview", rowheight=22, borderwidth=0,
-                            font=(self._fonts.ui_family, 10))
-            style.configure("Dash.Treeview.Heading", borderwidth=0,
-                            font=(self._fonts.ui_family, 10, "bold"))
+            style.configure(sname, rowheight=max(18, int(size * 2.1)),
+                            borderwidth=0, font=(fam, size))
+            # 表头与内容同字体，只是加粗
+            style.configure(sname + ".Heading", borderwidth=0,
+                            font=(fam, size, "bold"))
         except Exception:
             pass
 
         tree = ttk.Treeview(wrap, columns=[str(i) for i in range(len(cols))],
-                            show="headings", style="Dash.Treeview")
+                            show="headings", style=sname)
         for i, c in enumerate(cols):
             tree.heading(str(i), text=str(c), anchor="w")
-            width = min(180, max(64, len(str(c)) * 9 + 20))
+            width = min(180, max(64, len(str(c)) * (size - 1) + 20))
             tree.column(str(i), width=width, minwidth=48, stretch=True, anchor="w")
         for row in r["rows"]:
             tree.insert("", "end", values=[str(x) for x in row])
@@ -694,19 +807,19 @@ class PivotTile(DashboardTile):
         tree.grid(row=0, column=0, sticky="nsew")
         vsb.grid(row=0, column=1, sticky="ns")
         hsb.grid(row=1, column=0, sticky="ew")
-        self._apply_tree_theme(tree)
+        self._apply_tree_theme(tree, sname)
 
-    def _apply_tree_theme(self, tree):
+    def _apply_tree_theme(self, tree, sname="Dash.Treeview"):
         light = ctk.get_appearance_mode() == "Light"
         idx = 0 if light else 1
         try:
             style = ttk.Style()
-            style.configure("Dash.Treeview",
+            style.configure(sname,
                             background=T.SURFACE[idx], fieldbackground=T.SURFACE[idx],
                             foreground=T.TEXT[idx])
-            style.configure("Dash.Treeview.Heading",
+            style.configure(sname + ".Heading",
                             background=T.SURFACE_2[idx], foreground=T.TEXT_2[idx])
-            style.map("Dash.Treeview",
+            style.map(sname,
                       background=[("selected", T.SELECTED_ROW[idx])])
         except Exception:
             pass
@@ -718,6 +831,7 @@ class PivotTile(DashboardTile):
             self.tile["spec"] = res
             self.render()
             self.title_label.configure(text=self._title())
+            self._apply_title_style()
             self.page.commit()
 
 
@@ -726,108 +840,3 @@ _TILE_CLASS = {
     DB.TILE_CHART: ChartTile,
     DB.TILE_PIVOT: PivotTile,
 }
-
-
-# ============================================================
-# 绘图
-# ============================================================
-def _draw_chart(ax, fig, data, ctype):
-    import matplotlib.ticker as mticker
-
-    x = data.get("x") or []
-    series = data.get("series") or []
-    if not series:
-        raise ValueError("no series")
-
-    light = ctk.get_appearance_mode() == "Light"
-    idx = 0 if light else 1
-    fg = T.TEXT[idx]
-    grid_c = T.BORDER[idx]
-    palette = ["#5254E8", "#0EA5E9", "#10B981", "#F59E0B", "#EF4444",
-               "#8B5CF6", "#14B8A6", "#EC4899", "#84CC16", "#F97316"]
-
-    ax.set_facecolor(T.SURFACE[idx])
-    for spine in ("top", "right"):
-        if spine in ax.spines:
-            ax.spines[spine].set_visible(False)
-    for spine in ("left", "bottom"):
-        if spine in ax.spines:
-            ax.spines[spine].set_color(grid_c)
-    ax.tick_params(colors=fg, labelsize=8)
-    ax.grid(axis="y", color=grid_c, linestyle=":", linewidth=0.7, alpha=0.8)
-    ax.set_axisbelow(True)
-
-    if ctype == "pie":
-        vals = [v for v in series[0]["values"] if v and v > 0]
-        labels = [x[i] for i, v in enumerate(series[0]["values"]) if v and v > 0]
-        if not vals:
-            raise ValueError("pie needs positive values")
-        if len(vals) > 12:
-            vals, labels = vals[:12], labels[:12]
-        ax.grid(False)
-        # matplotlib 3.x 在 autopct 非空时返回 (wedges, texts, autotexts) 三元组，
-        # 不能按二元组解包；这里不需要这些对象。
-        ax.pie(vals, labels=labels, autopct="%1.0f%%",
-               textprops={"fontsize": 8, "color": fg},
-               colors=palette[:len(vals)],
-               startangle=90, counterclock=False)
-        ax.axis("equal")
-        return
-
-    if ctype == "scatter":
-        for i, s in enumerate(series):
-            ax.scatter(s.get("x") or [], s["values"], s=14,
-                       color=palette[i % len(palette)], alpha=0.75,
-                       label=s["name"], edgecolors="none")
-        if len(series) > 1:
-            ax.legend(fontsize=7, frameon=False, labelcolor=fg)
-        ax.grid(True, color=grid_c, linestyle=":", linewidth=0.7, alpha=0.8)
-        return
-
-    n = len(x)
-    if n == 0:
-        raise ValueError("no categories")
-
-    if ctype == "line":
-        for i, s in enumerate(series):
-            ax.plot(range(n), s["values"], marker="o", markersize=3,
-                    linewidth=1.6, color=palette[i % len(palette)], label=s["name"])
-        ax.set_xticks(range(n))
-    else:  # bar
-        import numpy as np
-        k = len(series)
-        width = 0.8 / max(1, k)
-        base = np.arange(n)
-        for i, s in enumerate(series):
-            vals = [0 if v is None else v for v in s["values"]]
-            ax.bar(base + (i - (k - 1) / 2) * width, vals, width=width * 0.92,
-                   color=palette[i % len(palette)], label=s["name"])
-        ax.set_xticks(base)
-
-    labels = [str(v) for v in x]
-    if len(labels) > 10:
-        ax.set_xticklabels(labels, rotation=35, ha="right", fontsize=7)
-    else:
-        ax.set_xticklabels(labels, fontsize=8)
-    if len(series) > 1:
-        ax.legend(fontsize=7, frameon=False, labelcolor=fg, ncol=min(3, len(series)))
-    ax.yaxis.set_major_formatter(mticker.FuncFormatter(lambda v, _p: _short(v)))
-    try:
-        fig.tight_layout(pad=0.6)
-    except Exception:
-        pass
-
-
-def _short(v, lang=None):
-    lang = lang or i18n.current()
-    try:
-        a = abs(v)
-        if a >= 1e8:
-            return f"{v / 1e8:.1f}" + ("亿" if lang == "zh" else "B")
-        if a >= 1e4:
-            return f"{v / 1e4:.1f}" + ("万" if lang == "zh" else "K")
-        if a >= 1000:
-            return f"{v:,.0f}"
-        return f"{v:g}"
-    except Exception:
-        return str(v)

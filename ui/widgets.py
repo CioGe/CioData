@@ -22,6 +22,25 @@ def pick_family(candidates):
     return candidates[-1]
 
 
+# 展示页里允许用户挑的字体：只列中文能正常显示的常见族，
+# 免得用户选了某个西欧字体后中文全变方框
+_PICKABLE_FONTS = (
+    "Microsoft YaHei UI", "Microsoft YaHei", "SimHei", "SimSun",
+    "DengXian", "KaiTi", "FangSong", "Segoe UI", "Arial",
+    "Calibri", "Times New Roman", "Verdana", "Tahoma",
+)
+
+
+def pickable_families():
+    """界面上可选的字体列表（已按系统实际安装过滤，保持上面的优先级顺序）。"""
+    try:
+        available = set(tkfont.families())
+    except Exception:
+        available = set()
+    out = [f for f in _PICKABLE_FONTS if f in available]
+    return out or [T.UI_FONT_FAMILY]
+
+
 class Fonts:
     """全局字体（需在 CTk 根窗口创建后实例化）。"""
 

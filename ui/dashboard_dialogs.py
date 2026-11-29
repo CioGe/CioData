@@ -8,18 +8,32 @@
 
 from __future__ import annotations
 
+import tkinter as tk
+from tkinter import colorchooser
+
 import customtkinter as ctk
 
 from . import theme as T
-from .widgets import FontsHolder, PrimaryButton, SubtleButton
+from . import dash_chart as DC
+from .widgets import FontsHolder, PrimaryButton, SubtleButton, pickable_families
 import dashboard as DB
 import i18n
 
 _W = 620
+_PREVIEW_H = 210
+_SIZE_CHOICES = ("8", "9", "10", "11", "12", "14", "16", "18", "20", "24", "28", "32")
+_SWATCHES = ("#5254E8", "#0EA5E9", "#10B981", "#F59E0B", "#EF4444",
+             "#8B5CF6", "#14B8A6", "#EC4899", "#84CC16", "#64748B")
 
 
 def _f():
     return FontsHolder.get()
+
+
+def _chart_style(lang="zh"):
+    idx = 0 if ctk.get_appearance_mode() == "Light" else 1
+    return {"surface": T.SURFACE[idx], "text": T.TEXT[idx],
+            "muted": T.TEXT_2[idx], "grid": T.BORDER[idx], "lang": lang}
 
 
 # ============================================================
@@ -411,11 +425,95 @@ class ValueConfigDialog(ModalDialog):
 
 
 # ============================================================
+# 样式区块（图表 / 透视表共用）
+# ============================================================
+class _StyleBlock:
+    """标题位置 / 标题字体字号 / 内容字体字号。
+
+    改动直接写回 spec，再回调 on_change 让预览立刻跟新。留空字体表示
+    「跟随界面字体」，这样用户换主题字体时卡片自动跟着变。
+    """
+
+    def __init__(self, dlg, parent, spec, on_change, body_label_key="dash.style.chart_body"):
+        self.dlg = dlg
+        self.spec = spec
+        self._on_change = on_change
+        fonts = pickable_families()
+        ui = _f().ui_family
+        self._fonts = ([ui] if ui not in fonts else []) + fonts
+        st = DB.style_of(spec)
+
+        box = ctk.CTkFrame(parent, fg_color=T.SURFACE, corner_radius=8,
+                           border_width=1, border_color=T.BORDER)
+        box.pack(fill="x", pady=(12, 2))
+        ctk.CTkLabel(box, text=i18n.t("dash.style.title"), font=_f().small,
+                     text_color=T.ACCENT, anchor="w").pack(fill="x", padx=12, pady=(8, 2))
+
+        row1 = ctk.CTkFrame(box, fg_color="transparent")
+        row1.pack(fill="x", padx=12, pady=2)
+        ctk.CTkLabel(row1, text=i18n.t("dash.style.align"), font=_f().small,
+                     text_color=T.TEXT_2, width=76, anchor="w").pack(side="left")
+        self.align_seg = ctk.CTkSegmentedButton(
+            row1, values=[i18n.t("dash.style.left"), i18n.t("dash.style.center"),
+                          i18n.t("dash.style.right")],
+            font=_f().small, command=self._on_align)
+        self.align_seg.pack(side="left")
+        self.align_seg.set(self._align_label(st["title_align"]))
+
+        row2 = ctk.CTkFrame(box, fg_color="transparent")
+        row2.pack(fill="x", padx=12, pady=2)
+        ctk.CTkLabel(row2, text=i18n.t("dash.style.title_font"), font=_f().small,
+                     text_color=T.TEXT_2, width=76, anchor="w").pack(side="left")
+        dlg.combo(row2, self._fonts, st["title_font"] or ui,
+                  command=lambda v: self._set("title_font", v),
+                  width=176, height=28).pack(side="left", padx=(0, 6))
+        dlg.combo(row2, _SIZE_CHOICES, str(st["title_size"]),
+                  command=lambda v: self._set("title_size", v),
+                  width=68, height=28).pack(side="left")
+
+        row3 = ctk.CTkFrame(box, fg_color="transparent")
+        row3.pack(fill="x", padx=12, pady=(2, 8))
+        ctk.CTkLabel(row3, text=i18n.t(body_label_key), font=_f().small,
+                     text_color=T.TEXT_2, width=76, anchor="w").pack(side="left")
+        dlg.combo(row3, self._fonts, st["body_font"] or ui,
+                  command=lambda v: self._set("body_font", v),
+                  width=176, height=28).pack(side="left", padx=(0, 6))
+        dlg.combo(row3, _SIZE_CHOICES, str(st["body_size"]),
+                  command=lambda v: self._set("body_size", v),
+                  width=68, height=28).pack(side="left")
+
+    @staticmethod
+    def _align_label(align):
+        key = {"left": "dash.style.left",
+               "center": "dash.style.center",
+               "right": "dash.style.right"}.get(align, "dash.style.left")
+        return i18n.t(key)
+
+    def _on_align(self, label):
+        for a in DB.TITLE_ALIGNS:
+            if self._align_label(a) == label:
+                self._set("title_align", a)
+                return
+
+    def _set(self, key, value):
+        if key in ("title_size", "body_size"):
+            try:
+                value = int(value)
+            except Exception:
+                return
+        self.spec[key] = value
+        try:
+            self._on_change()
+        except Exception:
+            pass
+
+
+# ============================================================
 # 图表
 # ============================================================
 class ChartConfigDialog(ModalDialog):
     def __init__(self, master, df, spec=None, lang="zh"):
-        super().__init__(master, i18n.t("dash.chart.dialog"), width=680, height=740)
+        super().__init__(master, i18n.t("dash.chart.dialog"), width=720, height=800)
         self._df = df
         self._lang = lang
         s = dict(DB.default_chart_spec())
@@ -424,6 +522,11 @@ class ChartConfigDialog(ModalDialog):
         self._columns = DB.column_options(df) if df is not None else []
         self._col_names = [""] + [c["name"] for c in self._columns]
         self._numeric = [c["name"] for c in self._columns if c["numeric"]]
+        self._sel_key = None        # 当前选中的颜色槽位，如 "i3" / "s0"
+        self._pv_job = None
+        self._pv_ax = None
+        self._pv_canvas = None
+        self._last_data = {}
 
         body = ctk.CTkScrollableFrame(self, fg_color="transparent")
         body.pack(fill="both", expand=True, padx=18, pady=(14, 0))
@@ -474,14 +577,20 @@ class ChartConfigDialog(ModalDialog):
         self.top_entry.pack(side="left")
         self.top_entry.bind("<KeyRelease>", lambda _e: self._on_top())
 
-        self.preview = ctk.CTkLabel(self, text="", font=self._fonts.small,
-                                    text_color=T.TEXT_2, anchor="w", justify="left",
-                                    wraplength=620)
-        self.preview.pack(fill="x", padx=18, pady=(6, 0))
+        # 样式：标题位置 / 字体 / 字号 / 图内文字
+        self._style = _StyleBlock(self, body, self._spec, self._refresh)
+
+        self._build_color_block()
+        self._build_preview()
+
+        self.preview = ctk.CTkLabel(self, text="", font=self._fonts.tiny,
+                                    text_color=T.TEXT_3, anchor="w", justify="left",
+                                    wraplength=660)
+        self.preview.pack(fill="x", padx=18, pady=(2, 0))
         self.footer(self)
         self._render_values()
         self._render_filters()
-        self.after(50, self._refresh)
+        self.after(60, self._refresh)
 
     # ---------- 类型 ----------
     def _on_type(self, label):
@@ -489,6 +598,7 @@ class ChartConfigDialog(ModalDialog):
             if i18n.t(f"dash.ctype.{c}") == label:
                 self._spec["ctype"] = c
                 break
+        self._sel_key = None
         self._refresh()
 
     def _on_top(self):
@@ -603,6 +713,319 @@ class ChartConfigDialog(ModalDialog):
         self._refresh()
 
     # ---------- 预览 ----------
+    def _build_preview(self):
+        self.preview_box = ctk.CTkFrame(self, fg_color=T.SURFACE, corner_radius=8,
+                                        border_width=1, border_color=T.BORDER,
+                                        height=_PREVIEW_H)
+        self.preview_box.pack(fill="x", padx=18, pady=(8, 0))
+        self.preview_box.pack_propagate(False)
+        # 窗口还没上屏时宽高是 1x1，等 Tk 分配好尺寸再画
+        self.preview_box.bind("<Configure>", lambda _e: self._schedule_preview())
+
+    def _schedule_preview(self):
+        if self._pv_job is not None:
+            try:
+                self.after_cancel(self._pv_job)
+            except Exception:
+                pass
+        self._pv_job = self.after(110, self._draw_preview)
+
+    def _draw_preview(self):
+        self._pv_job = None
+        box = getattr(self, "preview_box", None)
+        if box is None:
+            return
+        w, h = box.winfo_width(), box.winfo_height()
+        if w < 80 or h < 80:
+            self._schedule_preview()
+            return
+        for c in box.winfo_children():
+            c.destroy()
+        self._pv_ax = None
+        self._pv_canvas = None
+
+        spec = dict(self._spec)
+        spec["filters"] = [f for f in (spec.get("filters") or []) if f.get("values")]
+        st = DB.style_of(spec)
+
+        # 标题行与卡片上的标题栏一致，位置/字体/字号所见即所得
+        head = ctk.CTkFrame(box, fg_color="transparent", height=22)
+        head.pack(fill="x", padx=8, pady=(4, 0))
+        head.pack_propagate(False)
+        title = (self.name_entry.get().strip()
+                 or DB.tile_title({"kind": DB.TILE_CHART, "spec": spec}, self._lang))
+        try:
+            ctk.CTkLabel(
+                head, text=title,
+                font=ctk.CTkFont(family=st["title_font"] or _f().ui_family,
+                                 size=st["title_size"]),
+                text_color=T.TEXT_2,
+                anchor={"left": "w", "center": "center", "right": "e"}[st["title_align"]],
+            ).pack(fill="both", expand=True)
+        except Exception:
+            pass
+
+        host = ctk.CTkFrame(box, fg_color="transparent")
+        host.pack(fill="both", expand=True, padx=8, pady=(0, 6))
+
+        data = DB.chart_series(self._df, spec, self._lang)
+        self._last_data = data
+        if data.get("error"):
+            ctk.CTkLabel(host, text=i18n.t("dash.err." + str(data["error"])),
+                         font=self._fonts.small, text_color=T.WARNING,
+                         wraplength=max(120, w - 40), justify="left").pack(expand=True)
+            return
+        try:
+            from matplotlib.figure import Figure
+            from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
+            import charting
+            charting.ensure_fonts()
+        except Exception as e:
+            ctk.CTkLabel(host, text=i18n.t("dash.chart.need_matplotlib", err=e),
+                         font=self._fonts.tiny, text_color=T.ERROR,
+                         wraplength=max(120, w - 40), justify="left").pack(expand=True)
+            return
+
+        fig = Figure(figsize=(max(2.0, (w - 24) / 100.0),
+                              max(1.2, (h - 40) / 100.0)), dpi=100)
+        fig.patch.set_facecolor(T.resolve(T.SURFACE))
+        ax = fig.add_subplot(111)
+        try:
+            DC.draw_chart(ax, fig, data, spec, _chart_style(self._lang))
+            self._mark_selection(ax)
+        except Exception as e:
+            ctk.CTkLabel(host, text=i18n.t("dash.chart.render_failed", err=e),
+                         font=self._fonts.tiny, text_color=T.ERROR,
+                         wraplength=max(120, w - 40), justify="left").pack(expand=True)
+            return
+        canvas = FigureCanvasTkAgg(fig, master=host)
+        canvas.get_tk_widget().configure(bg=T.resolve(T.SURFACE), highlightthickness=0)
+        canvas.get_tk_widget().pack(fill="both", expand=True)
+        canvas.mpl_connect("button_press_event", self._on_preview_click)
+        canvas.draw_idle()
+        self._pv_ax = ax
+        self._pv_canvas = canvas
+
+    # ---------- 颜色 ----------
+    def _build_color_block(self):
+        box = ctk.CTkFrame(self, fg_color=T.SURFACE, corner_radius=8,
+                           border_width=1, border_color=T.BORDER)
+        box.pack(fill="x", padx=18, pady=(6, 0))
+        self._color_box = box
+
+        top = ctk.CTkFrame(box, fg_color="transparent")
+        top.pack(fill="x", padx=10, pady=(6, 2))
+        self.color_hint = ctk.CTkLabel(top, text=i18n.t("dash.color.hint"),
+                                       font=self._fonts.tiny, text_color=T.TEXT_3,
+                                       anchor="w")
+        self.color_hint.pack(side="left")
+        SubtleButton(top, text=i18n.t("dash.color.reset"),
+                     command=self._reset_color, width=72, height=22).pack(side="right")
+
+        row = ctk.CTkFrame(box, fg_color="transparent")
+        row.pack(fill="x", padx=10, pady=(0, 8))
+        self._swatches = []
+        for c in _SWATCHES:
+            b = ctk.CTkButton(row, text="", width=22, height=22, corner_radius=4,
+                              fg_color=c, hover_color=c, border_width=0,
+                              command=lambda _c=c: self._apply_color(_c))
+            b.pack(side="left", padx=(0, 4))
+            self._swatches.append(b)
+        self.color_entry = ctk.CTkEntry(row, width=88, height=24, font=self._fonts.small,
+                                        fg_color=T.SURFACE_2, border_color=T.BORDER,
+                                        placeholder_text="#RRGGBB")
+        self.color_entry.pack(side="left", padx=(8, 4))
+        self.color_entry.bind("<Return>", lambda _e: self._apply_entry_color())
+        SubtleButton(row, text=i18n.t("dash.color.apply"),
+                     command=self._apply_entry_color, width=52, height=24).pack(side="left")
+        SubtleButton(row, text=i18n.t("dash.color.pick"),
+                     command=self._pick_color, width=64, height=24).pack(side="left", padx=6)
+        self._set_color_enabled(False)
+
+    def _set_color_enabled(self, on):
+        state = "normal" if on else "disabled"
+        for b in getattr(self, "_swatches", []):
+            try:
+                b.configure(state=state)
+            except Exception:
+                pass
+        for w in (getattr(self, "color_entry", None),):
+            if w is not None:
+                try:
+                    w.configure(state=state)
+                except Exception:
+                    pass
+
+    def _on_preview_click(self, event):
+        ax = self._pv_ax
+        if ax is None or getattr(event, "inaxes", None) is not ax:
+            self._select_none()
+            return
+        cands = []
+        try:
+            cands += list(ax.patches) + list(ax.lines) + list(ax.collections)
+        except Exception:
+            return
+        for a in cands:
+            gid = a.get_gid() or ""
+            if not gid:
+                continue
+            try:
+                hit = bool(a.contains(event)[0])
+            except Exception:
+                hit = False
+            if hit:
+                self._select_gid(gid)
+                return
+        self._select_none()
+
+    def _select_none(self):
+        self._sel_key = None
+        self._set_color_enabled(False)
+        try:
+            self.color_hint.configure(text=i18n.t("dash.color.hint"),
+                                      text_color=T.TEXT_3)
+        except Exception:
+            pass
+
+    def _select_gid(self, gid):
+        parts = str(gid).split("|")
+        try:
+            i = int(parts[0][1:])
+        except Exception:
+            self._select_none()
+            return
+        series = self._last_data.get("series") or []
+        cats = self._last_data.get("x") or []
+        multi = len(series) > 1
+        name = str(i18n.t("dash.chart.dialog"))
+        if 0 <= i < len(series):
+            name = str(series[i].get("name") or name)
+
+        if len(parts) > 1 and not multi:
+            # 单系列：点哪根柱子 / 哪个扇区就改哪一个
+            try:
+                j = int(parts[1][1:])
+            except Exception:
+                self._select_none()
+                return
+            cat = str(cats[j]) if 0 <= j < len(cats) else f"#{j + 1}"
+            self._sel_key = f"i{j}"
+            text = i18n.t("dash.color.sel_item", name=cat)
+        else:
+            self._sel_key = f"s{i}"
+            text = i18n.t("dash.color.sel_series", name=name)
+
+        self._set_color_enabled(True)
+        try:
+            self.color_hint.configure(text=text, text_color=T.ACCENT)
+            cur = (self._spec.get("colors") or {}).get(self._sel_key, "")
+            self.color_entry.configure(state="normal")
+            self.color_entry.delete(0, "end")
+            if cur:
+                self.color_entry.insert(0, cur)
+        except Exception:
+            pass
+
+    def _apply_color(self, hex_color):
+        if not self._sel_key:
+            return
+        colors = self._spec.get("colors")
+        if not isinstance(colors, dict):
+            colors = {}
+            self._spec["colors"] = colors
+        colors[self._sel_key] = str(hex_color).upper()
+        try:
+            self.color_entry.configure(state="normal")
+            self.color_entry.delete(0, "end")
+            self.color_entry.insert(0, str(hex_color).upper())
+        except Exception:
+            pass
+        self._refresh()
+
+    def _apply_entry_color(self):
+        if not self._sel_key:
+            return
+        raw = ""
+        try:
+            raw = self.color_entry.get().strip()
+        except Exception:
+            pass
+        if len(raw) == 7 and raw.startswith("#"):
+            try:
+                int(raw[1:], 16)
+            except ValueError:
+                self.color_hint.configure(text=i18n.t("dash.color.bad"),
+                                          text_color=T.ERROR)
+                return
+            self._apply_color(raw)
+        else:
+            try:
+                self.color_hint.configure(text=i18n.t("dash.color.bad"),
+                                          text_color=T.ERROR)
+            except Exception:
+                pass
+
+    def _pick_color(self):
+        if not self._sel_key:
+            return
+        cur = (self._spec.get("colors") or {}).get(self._sel_key) or "#5254E8"
+        try:
+            _rgb, hex_color = colorchooser.askcolor(
+                color=cur, parent=self, title=i18n.t("dash.color.pick"))
+        except Exception:
+            return
+        if hex_color:
+            self._apply_color(hex_color)
+
+    def _reset_color(self):
+        if not self._sel_key:
+            return
+        colors = self._spec.get("colors")
+        if isinstance(colors, dict):
+            colors.pop(self._sel_key, None)
+            if not colors:
+                self._spec.pop("colors", None)
+        try:
+            self.color_entry.delete(0, "end")
+        except Exception:
+            pass
+        self._refresh()
+
+    def _mark_selection(self, ax):
+        """把当前选中的元素描一圈，让用户知道改的是哪一个。"""
+        key = self._sel_key
+        if not key:
+            return
+        accent = T.resolve(T.ACCENT)
+
+        def hit(gid):
+            parts = str(gid or "").split("|")
+            if not parts or not parts[0]:
+                return False
+            if key.startswith("i"):
+                return len(parts) > 1 and parts[1] == key
+            return parts[0] == key
+
+        try:
+            for a in list(ax.patches) + list(ax.lines) + list(ax.collections):
+                if not hit(a.get_gid()):
+                    continue
+                for setter, val in (("set_edgecolor", accent),
+                                    ("set_markeredgecolor", accent),
+                                    ("set_linewidth", 2.0),
+                                    ("set_markeredgewidth", 1.6)):
+                    fn = getattr(a, setter, None)
+                    if fn is None:
+                        continue
+                    try:
+                        fn(val)
+                    except Exception:
+                        pass
+        except Exception:
+            pass
+
+    # ---------- 汇总 ----------
     def _refresh(self):
         spec = dict(self._spec)
         spec["filters"] = [f for f in (spec.get("filters") or []) if f.get("values")]
@@ -612,18 +1035,20 @@ class ChartConfigDialog(ModalDialog):
                 text=i18n.t("dash.chart.preview_err",
                             err=i18n.t("dash.err." + str(r["error"]))),
                 text_color=T.ERROR)
-            return
-        cats = len(r.get("x") or [])
-        nseries = len(r.get("series") or [])
-        self.preview.configure(
-            text=i18n.t("dash.chart.preview", cats=cats, series=nseries),
-            text_color=T.SUCCESS if cats and nseries else T.WARNING)
+        else:
+            cats = len(r.get("x") or [])
+            nseries = len(r.get("series") or [])
+            self.preview.configure(
+                text=i18n.t("dash.chart.preview", cats=cats, series=nseries),
+                text_color=T.SUCCESS if cats and nseries else T.WARNING)
+        self._schedule_preview()
 
     def _collect(self):
         spec = dict(self._spec)
         spec["label"] = self.name_entry.get().strip()
         spec["filters"] = [f for f in (spec.get("filters") or []) if f.get("values")]
         spec["values"] = [v for v in (spec.get("values") or []) if v.get("column")]
+        spec.update(DB.style_of(spec))
         return spec
 
 
@@ -687,6 +1112,10 @@ class PivotConfigDialog(ModalDialog):
                         font=self._fonts.small, text_color=T.TEXT,
                         checkbox_width=16, checkbox_height=16,
                         command=self._refresh).pack(anchor="w", pady=(12, 2))
+
+        # 样式：标题位置 + 表名字体字号 + 表格内文字字体字号（表头同字体加粗）
+        self._style = _StyleBlock(self, body, self._spec, self._refresh,
+                                  body_label_key="dash.style.pivot_body")
 
         self.preview = ctk.CTkLabel(self, text="", font=self._fonts.small,
                                     text_color=T.TEXT_2, anchor="w")
@@ -818,6 +1247,7 @@ class PivotConfigDialog(ModalDialog):
         spec["filters"] = [f for f in (spec.get("filters") or []) if f.get("values")]
         spec["values"] = [v for v in (spec.get("values") or []) if v.get("column")]
         spec["show_totals"] = bool(self.totals_var.get())
+        spec.update(DB.style_of(spec))
         return spec
 
 

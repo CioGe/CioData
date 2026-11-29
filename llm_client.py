@@ -1,10 +1,10 @@
 # -*- coding: utf-8 -*-
 """
 LLM客户端 —— 自然语言→SQL。
-支持三种后端：
+支持两种后端：
   1. OpenAI兼容API（OpenAI / DeepSeek / 智谱 / 通义 / vLLM 等）
   2. Ollama 本地大模型（OpenAI兼容协议 + 原生 /api/tags 模型扫描）
-  3. Dify应用API
+两者都走 OpenAI 兼容协议，差别只在默认 base_url / model 和模型列表扫描方式。
 统一封装 nl2sql 调用，内置对推理型模型(<think>块)和markdown包裹的清理。
 """
 
@@ -61,7 +61,6 @@ class LLMClient:
         api_key: str = "",
         base_url: str = "https://api.openai.com/v1",
         model: str = "gpt-4o-mini",
-        dify_api_url: str = "https://api.dify.ai/v1",
         temperature: float = 0.0,
         timeout: int = 120,
     ):
@@ -69,7 +68,6 @@ class LLMClient:
         self.api_key = (api_key or "").strip()
         self.base_url = (base_url or "").rstrip("/")
         self.model = (model or "").strip()
-        self.dify_api_url = (dify_api_url or "").rstrip("/")
         self.temperature = temperature
         self.timeout = timeout
 
@@ -81,8 +79,6 @@ class LLMClient:
         history: Optional[list] = None,
     ) -> str:
         """把自然语言转为SQL。返回SQL字符串；出错时以"❌ ..."开头。"""
-        if self.backend == "dify":
-            return self._call_dify(user_message, system_prompt, schema_hint, history or [])
         return self._call_openai_compatible(user_message, system_prompt, schema_hint, history or [])
 
     def ask_json(
@@ -96,8 +92,6 @@ class LLMClient:
         与 nl2sql 共用后端请求构造和错误处理；JSON 的提取/解析交给
         semantic_layer.validate()，那里能把错误回喂给模型重试。
         """
-        if self.backend == "dify":
-            return self._ask_json_dify(user_message, system_prompt, history or [])
         return self._ask_json_openai_compatible(user_message, system_prompt, history or [])
 
     @staticmethod
@@ -136,42 +130,9 @@ class LLMClient:
         except Exception as e:
             return f"❌ 调用失败: {e}"
 
-    def _ask_json_dify(self, user_message: str, system_prompt: str, history: list) -> str:
-        url = f"{self.dify_api_url}/chat-messages"
-        headers = {"Content-Type": "application/json", "Authorization": f"Bearer {self.api_key}"}
-        full_query = (
-            f"[系统提示词]\n{system_prompt}\n\n[用户需求]\n{user_message}"
-        )
-        payload = {
-            "inputs": {}, "query": full_query, "response_mode": "blocking",
-            "conversation_id": "", "user": "data-analyzer-user",
-        }
-        try:
-            resp = requests.post(url, headers=headers, json=payload, timeout=self.timeout)
-            if resp.status_code != 200:
-                return f"❌ Dify API错误 {resp.status_code}: {resp.text[:300]}"
-            return self._strip_think(resp.json().get("answer", ""))
-        except requests.exceptions.Timeout:
-            return "❌ Dify请求超时"
-        except requests.exceptions.ConnectionError:
-            return f"❌ Dify连接失败，请检查URL：{self.dify_api_url}"
-        except Exception as e:
-            return f"❌ Dify调用失败: {e}"
-
     def test_connection(self) -> str:
         """测试LLM配置是否可用，返回 "" 表示成功，否则返回错误信息。"""
         try:
-            if self.backend == "dify":
-                url = f"{self.dify_api_url}/chat-messages"
-                headers = {"Authorization": f"Bearer {self.api_key}", "Content-Type": "application/json"}
-                payload = {
-                    "inputs": {}, "query": "ping", "response_mode": "blocking",
-                    "conversation_id": "", "user": "data-analyzer-test",
-                }
-                resp = requests.post(url, headers=headers, json=payload, timeout=min(self.timeout, 30))
-                if resp.status_code != 200:
-                    return f"❌ Dify API错误 {resp.status_code}: {resp.text[:200]}"
-                return ""
             url = f"{self.base_url}/chat/completions"
             headers = {"Content-Type": "application/json"}
             if self.api_key:
@@ -230,42 +191,6 @@ class LLMClient:
             return f"❌ 连接失败，请检查 Base URL 是否正确：{self.base_url}"
         except Exception as e:
             return f"❌ 调用失败: {e}"
-
-    # ---------- Dify协议 ----------
-    def _call_dify(
-        self,
-        user_message: str,
-        system_prompt: str,
-        schema_hint: str,
-        history: list,
-    ) -> str:
-        url = f"{self.dify_api_url}/chat-messages"
-        headers = {"Content-Type": "application/json", "Authorization": f"Bearer {self.api_key}"}
-        full_query = (
-            f"[系统提示词]\n{system_prompt}\n\n"
-            f"[表结构信息]\n{schema_hint}\n\n"
-            f"[用户需求]\n{user_message}"
-        )
-        payload = {
-            "inputs": {},
-            "query": full_query,
-            "response_mode": "blocking",
-            "conversation_id": "",
-            "user": "data-analyzer-user",
-        }
-        try:
-            resp = requests.post(url, headers=headers, json=payload, timeout=self.timeout)
-            if resp.status_code != 200:
-                return f"❌ Dify API错误 {resp.status_code}: {resp.text[:300]}"
-            data = resp.json()
-            answer = data.get("answer", "")
-            return self._extract_sql(answer)
-        except requests.exceptions.Timeout:
-            return "❌ Dify请求超时"
-        except requests.exceptions.ConnectionError:
-            return f"❌ Dify连接失败，请检查URL：{self.dify_api_url}"
-        except Exception as e:
-            return f"❌ Dify调用失败: {e}"
 
     # ---------- 工具：从模型回复中提取SQL ----------
     @staticmethod

@@ -13,6 +13,7 @@ import tkinter.filedialog as filedialog
 import customtkinter as ctk
 
 from . import theme as T
+from . import appicon
 from .widgets import FontsHolder, Fonts, GhostButton
 from .tasks import TaskRunner, TaskFailed
 from .sidebar import Sidebar
@@ -32,6 +33,10 @@ from llm_client import LLMClient, list_ollama_models
 
 _PROJECT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SAMPLE_FILE = os.path.join(_PROJECT_DIR, "示例销售数据.xlsx")
+
+# 必须赶在建任何窗口之前装上：customtkinter 会在窗口创建 200ms 后
+# 抢着贴自己的蓝色方块图标，晚一步就贴回去了。
+appicon.install()
 
 
 class App(ctk.CTk):
@@ -666,11 +671,6 @@ class App(ctk.CTk):
     # ==================== AI 对话 ====================
     def _build_llm_client(self):
         cfg = self.sidebar.get_llm_config()
-        if cfg["backend"] == "dify":
-            if not cfg.get("api_key") or not cfg.get("dify_api_url"):
-                raise TaskFailed(i18n.t("err.dify_config"))
-            return LLMClient(backend="dify", api_key=cfg["api_key"],
-                             dify_api_url=cfg["dify_api_url"])
         if cfg["backend"] == "ollama" and not cfg.get("model"):
             raise TaskFailed(i18n.t("err.ollama_no_model"))
         if not cfg.get("base_url") or not cfg.get("model"):
@@ -680,12 +680,8 @@ class App(ctk.CTk):
 
     def _test_llm(self, cfg):
         def work():
-            if cfg["backend"] == "dify":
-                client = LLMClient(backend="dify", api_key=cfg.get("api_key", ""),
-                                   dify_api_url=cfg.get("dify_api_url", ""))
-            else:
-                client = LLMClient(backend=cfg["backend"], api_key=cfg.get("api_key", ""),
-                                   base_url=cfg.get("base_url", ""), model=cfg.get("model", ""))
+            client = LLMClient(backend=cfg["backend"], api_key=cfg.get("api_key", ""),
+                               base_url=cfg.get("base_url", ""), model=cfg.get("model", ""))
             return client.test_connection()
 
         self.tasks.run(
@@ -989,10 +985,9 @@ class App(ctk.CTk):
                 self.after(200, lambda: self._try_restore_session(snap, attempt + 1))
                 return
             # 任务槽被长期占用（例如 Ollama 扫描超时）：不硬抢，
-            # 至少把不需要后台线程的 SQL 文本 / 引用 / 对话先放回去。
+            # 至少把不需要后台线程的 SQL 文本 / 引用先放回去。
             self._restore_done = True
             self._restore_text_progress(snap)
-            self._restore_chat(snap)
             return
         self._restore_done = True
         self._begin_restore(snap)
@@ -1014,7 +1009,6 @@ class App(ctk.CTk):
         self._restore_text_progress(snap)
 
         if code == "none":
-            self._restore_chat(snap)
             return                                  # 只有 SQL 进度，没有数据源
         if code == "databricks":
             self._restore_notice("session.skip_db", snap)
@@ -1088,26 +1082,12 @@ class App(ctk.CTk):
                              name=session.display_name(snap.get("source")))
         self.workspace.show_msg(msg, "warn" if note else "ok")
         self._set_status(msg)
-        self._restore_chat(snap)
-
-    def _restore_chat(self, snap):
-        """恢复 AI 对话气泡与 LLM 上下文。必须在 _on_data_loaded 之后调用
-        （它会 chat.reset() 清空同一个列表）。chat_log 用切片原地赋值，
-        保持 ChatPanel._log 与 App.chat_log 是同一个对象。"""
-        if getattr(self, "_chat_restored", False):
-            return
-        self._chat_restored = True
-        self.chat_log[:] = [tuple(x) for x in snap.get("chat_log", [])]
-        self.chat_history[:] = [dict(x) for x in snap.get("chat_history", [])]
-        if self.chat_log:
-            self.chat.render_log()
 
     def _restore_notice(self, key, snap=None, **kwargs):
+        # snap 仅为保持调用点一致而保留：v3.6 起对话不再恢复，这里只用它做提示
         msg = i18n.t(key, **kwargs)
         self.workspace.show_msg(msg, "warn")
         self._set_status(msg)
-        if snap is not None:
-            self._restore_chat(snap)
 
     def _session_snapshot(self):
         """关闭时收集快照。只存引用与视图状态，不序列化任何 DataFrame。"""
@@ -1129,9 +1109,7 @@ class App(ctk.CTk):
             snap["page_size"] = int(tbl.page_size)
         except Exception:
             pass
-        # AI 对话：渲染日志 + LLM 上下文，都是纯字符串，重开后可继续接着问
-        snap["chat_log"] = [list(x) for x in self.chat_log]
-        snap["chat_history"] = [dict(x) for x in self.chat_history]
+        # AI 对话故意不落盘：重启后从干净的对话开始（v3.6 起）
         # 再洗一遍：任何类型异常都在这里被夹回安全值，settings.json 永远写不坏
         return session.normalize(snap) or session.empty_session()
 

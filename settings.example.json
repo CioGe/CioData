@@ -8,8 +8,6 @@
   "openai_model": "gpt-4o-mini",
   "ollama_base_url": "http://localhost:11434/v1",
   "ollama_model": "modelscope.cn/Qwen/Qwen2.5-3B-Instruct-GGUF:latest",
-  "dify_api_url": "https://api.dify.ai/v1",
-  "dify_api_key": "",
   "row_limit": 100000,
   "page_size": 100,
   "db_host": "",

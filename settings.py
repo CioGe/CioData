@@ -3,11 +3,11 @@
 设置持久化：所有配置保存在项目目录 settings.json（本地明文，仅本机使用）。
 API Key / Token 等敏感信息也在此文件中，详见使用手册「安全说明」。
 
-v3.2 起三个后端配置彻底分家（旧版共用 llm_base_url/llm_api_key/llm_model，
+v3.2 起后端配置彻底分家（旧版共用 llm_base_url/llm_api_key/llm_model，
 后端切换时曾互相污染，导致 Ollama 扫描请求了 OpenAI 地址）：
   openai: openai_base_url / openai_api_key / openai_model
   ollama: ollama_base_url / ollama_model
-  dify:   dify_api_url / dify_api_key
+v3.6 起 Dify 后端下线，旧 dify_api_url / dify_api_key 仅作兼容残留，不再读写。
 """
 
 import json
@@ -29,9 +29,6 @@ _DEFAULTS = {
     # Ollama 本地
     "ollama_base_url": "http://localhost:11434/v1",
     "ollama_model": "qwen2.5",
-    # Dify
-    "dify_api_url": "https://api.dify.ai/v1",
-    "dify_api_key": "",
     # 语义层：上次加载的 YAML 路径与显示名（提示词已固化到 config.py）
     "semantic_yaml_path": "",
     "semantic_yaml_name": "",
@@ -86,7 +83,7 @@ class Settings:
         if self._data.get("llm_backend") == "local":
             self._data["llm_backend"] = "ollama"
         # v3.1 及以前：三个后端共用 llm_base_url/llm_api_key/llm_model，
-        # 后端切换 bug 会把 OpenAI 配置写回去，污染 Ollama/Dify。这里按值自愈：
+        # 后端切换 bug 会把 OpenAI 配置写回去，污染 Ollama。这里按值自愈：
         old_base = str(self._data.get("llm_base_url", ""))
         old_key = str(self._data.get("llm_api_key", ""))
         old_model = str(self._data.get("llm_model", ""))
@@ -106,7 +103,11 @@ class Settings:
         if self._data.get("llm_backend") == "openai" and old_model and not self._data.get("openai_model"):
             if old_model != config.LLM_PRESETS["openai"]["model"]:
                 self._data["openai_model"] = old_model
-        # 4) dify url 迁移（旧版 dify_api_url 键名不变，无需处理）
+        # 4) v3.6：Dify 后端已下线，旧配置回落到 OpenAI，残留键直接丢弃
+        if self._data.get("llm_backend") == "dify":
+            self._data["llm_backend"] = "openai"
+        self._data.pop("dify_api_url", None)
+        self._data.pop("dify_api_key", None)
 
     def save(self):
         try:
