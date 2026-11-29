@@ -1274,6 +1274,59 @@ def main():
           _dai.tile_facts(ddf, _vt, "zh"))
     check("没有数据不会炸", _dai.tile_facts(None, _ct, "zh") == "")
 
+    # AI 解读的"逻辑性"守门：清单要给结论、校验要抓矛盾、兜底要自洽
+    _m2 = _dai.tile_model(ddf, _ct, "zh")
+    _f2 = _dai.render_facts(_m2, "zh")
+    check("事实模型含度量与降序排名",
+          bool(_m2["metrics"]) and _m2["metrics"][0]["items"][0][0] == "上海",
+          _m2["metrics"][0]["items"][:3] if _m2["metrics"] else "无")
+    check("清单给出极值归属（不是裸数字）", "最高=上海" in _f2, _f2[-160:])
+    check("清单标明聚合口径", "聚合方式=求和" in _f2)
+    check("清单用精确值而非紧凑单位", "= 700" in _f2 and "= 400" in _f2)
+    check("清单点明并列", "并列" in _f2)
+
+    _bad = ("· 北京的平均销售额最高，达到400元。\n"
+            "· 上海的销售额最高，达到700元。")
+    _probs = _dai.check_text(_bad, _m2, _f2, "zh")
+    _codes = {p[0] for p in _probs}
+    check("校验抓出极值判错", "wrong_extreme" in _codes, _probs)
+    check("校验抓出偷换聚合口径", "mean_instead_of_sum" in _codes, _probs)
+    check("校验抓出无端添加单位", "invented_unit" in _codes, _probs)
+    check("校验抓出极值主体错配（上海最高 400）",
+          "wrong_subject" in {p[0] for p in _dai.check_text(
+              "· 广州的平均销售额最高，700。", _m2, _f2, "zh")},
+          _dai.check_text("· 广州的平均销售额最高，700。", _m2, _f2, "zh"))
+
+    _good = ("· 上海的销售额最高，700，占合计 46.7%。\n"
+             "· 北京与广州并列最低，各 400。")
+    check("正确的解读能通过校验", not _dai.check_text(_good, _m2, _f2, "zh"),
+          _dai.check_text(_good, _m2, _f2, "zh"))
+
+    _fb = _dai.fallback_text(_m2, "zh")
+    check("兜底摘要自洽（能过自己的校验）",
+          not _dai.check_text(_fb, _m2, _f2, "zh"), _fb)
+    check("兜底摘要带极值归属", "最高" in _fb and "上海" in _fb, _fb)
+
+    class _FakeLLM:
+        def __init__(self, outs):
+            self.outs = list(outs)
+
+        def chat(self, _s, _u, **_k):
+            return self.outs.pop(0) if self.outs else ""
+
+    _out = _dai.generate(_FakeLLM([_bad, _bad]), _f2, "图表1", "zh", model=_m2)
+    check("模型两版都不合格时回落到数据摘要", _out == _fb, _out[:60])
+    _out2 = _dai.generate(_FakeLLM([_bad, _good]), _f2, "图表1", "zh", model=_m2)
+    check("第二次改对就用模型自己的话", _out2 == _good.strip(), _out2[:60])
+
+    _pv2 = _db.pivot_frame(ddf, {"rows": ["城市"],
+                                 "values": [{"column": "销售额", "agg": "sum"}]}, "zh")
+    check("透视表返回原始数值矩阵（AI 比较大小靠它）",
+          len(_pv2["raw"]) == len(_pv2["rows"])
+          and _pv2["raw"][0][1] is not None, _pv2["raw"][:2])
+    check("原始数值与显示文本同源",
+          abs(_pv2["raw"][-1][1] - 1500.0) < 1e-6, _pv2["raw"][-1])
+
     # 界面接线
     check("展示页有文字块类", "class TextTile" in _dp_src)
     check("文字块不显示标题栏", "head.pack_forget" in _dp_src)

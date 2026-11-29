@@ -398,7 +398,11 @@ def pivot_frame(df, spec, lang="zh"):
 
     spec: {rows:[col], cols:[col]|col, values:[{column,agg}], filters:[...],
            show_totals: bool}
-    返回 {columns:[表头], rows:[[单元格文本]], raw:[[数值]], error}
+    返回 {columns:[表头], rows:[[单元格文本]], raw:[[数值|None]], error}
+
+    rows 是给人看的格式化文本，raw 是同一份数据的原始数值（维度列填 None，
+    总计行的数值照填）。AI 解读要做"谁最高/占比多少"这类比较，必须用 raw，
+    解析 "1.22万" 这种紧凑文本会直接把排名算错。
     """
     values = [v for v in (spec.get("values") or [])
               if isinstance(v, dict) and v.get("column") in (df.columns if df is not None else [])]
@@ -429,16 +433,20 @@ def pivot_frame(df, spec, lang="zh"):
         if g is None:
             return {"columns": [], "rows": [], "raw": [], "error": "agg_failed"}
         columns = head + vlabels
-        data = []
+        data, raw = [], []
         for idx, row in g.iterrows():
             key = list(idx) if isinstance(idx, tuple) else [idx]
             data.append([_cell_text(k, lang) for k in key] +
                         [fmt_number(row[f"v{i}"], 2, lang)
                          for i in range(len(values))])
+            raw.append([None] * len(head) +
+                       [_as_float(row[f"v{i}"]) for i in range(len(values))])
         # 没有行字段时，唯一那行本身就是总计，不再追加，避免出现两条 TOTAL
         if rows_cols and spec.get("show_totals", True):
-            data.append(_total_row(rows_cols, d, values, lang))
-        return {"columns": columns, "rows": data, "raw": [], "error": ""}
+            cells, nums = _total_row(rows_cols, d, values, lang)
+            data.append(cells)
+            raw.append([None] * len(head) + nums)
+        return {"columns": columns, "rows": data, "raw": raw, "error": ""}
 
     # 有列字段：单列字段做交叉，多列字段拼接
     ckey = cols_cols[0] if len(cols_cols) == 1 else None
@@ -469,12 +477,17 @@ def _cell_text(v, lang="zh"):
 
 
 def _total_row(head_labels, d, values, lang):
-    """总计行：第一格 TOTAL，其余行字段列留空，后面接各度量的总计。"""
+    """总计行：第一格 TOTAL，其余行字段列留空，后面接各度量的总计。
+
+    返回 (显示单元格, 原始数值)；两者一一对应，AI 解读要用数值那份。
+    """
     cells = ["TOTAL"] + [""] * max(0, len(head_labels) - 1)
+    nums = []
     for v in values:
-        cells.append(fmt_number(_agg_one(d[v["column"]], v.get("agg", "sum")),
-                                2, lang))
-    return cells
+        x = _agg_one(d[v["column"]], v.get("agg", "sum"))
+        nums.append(_as_float(x))
+        cells.append(fmt_number(x, 2, lang))
+    return cells, nums
 
 
 def _group_agg(d, keys, values):
@@ -506,14 +519,16 @@ def _flatten_pivot(pt, rows_cols, values, lang):
             vcol, cval = top, ""
         col_labels.append(f"{cval} · {vcol}")
     columns += col_labels
-    data = []
+    data, raw = [], []
     for idx, values_row in pt.iterrows():
         key = list(idx) if isinstance(idx, tuple) else [idx]
         cells = [_cell_text(k, lang) for k in key]
+        nums = [_as_float(x) for x in values_row.tolist()]
         for x in values_row.tolist():
             cells.append(fmt_number(x, 2, lang))
         data.append(cells)
-    return {"columns": columns, "rows": data, "raw": [], "error": ""}
+        raw.append([None] * len(rows_cols) + nums)
+    return {"columns": columns, "rows": data, "raw": raw, "error": ""}
 
 
 # ============================================================

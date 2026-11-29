@@ -703,8 +703,9 @@ class App(ctk.CTk):
 
         def work():
             import dash_ai
-            facts = dash_ai.tile_facts(df, tile, lang)
-            return dash_ai.generate(client, facts, label, lang)
+            model = dash_ai.tile_model(df, tile, lang)
+            facts = dash_ai.render_facts(model, lang)
+            return dash_ai.generate(client, facts, label, lang, model=model)
 
         self.tasks.run(
             i18n.t("task.ai_text"), work,

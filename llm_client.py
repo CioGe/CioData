@@ -130,6 +130,40 @@ class LLMClient:
         except Exception as e:
             return f"❌ 调用失败: {e}"
 
+    def chat(self, system_prompt: str, user_message: str,
+             max_tokens: int = 600) -> str:
+        """通用文本对话：返回模型原文（只去 <think> 块）。
+
+        和 nl2sql 的区别是**不做 SQL 提取**——看板文字块的「AI 生成」要的是
+        通顺的人话，任何 SQL 清洗都会把文字切坏。
+        """
+        url = f"{self.base_url}/chat/completions"
+        headers = {"Content-Type": "application/json"}
+        if self.api_key:
+            headers["Authorization"] = f"Bearer {self.api_key}"
+        payload = {
+            "model": self.model,
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_message},
+            ],
+            "temperature": 0.1,    # 读数据写摘要：宁可死板，也不要自由发挥
+            "max_tokens": max_tokens,
+            "stream": False,
+        }
+        try:
+            resp = requests.post(url, headers=headers, json=payload, timeout=self.timeout)
+            if resp.status_code != 200:
+                return f"❌ API错误 {resp.status_code}: {resp.text[:300]}"
+            data = resp.json()
+            return self._strip_think(data["choices"][0]["message"]["content"])
+        except requests.exceptions.Timeout:
+            return "❌ 请求超时，请检查网络或模型地址"
+        except requests.exceptions.ConnectionError:
+            return f"❌ 连接失败，请检查 Base URL 是否正确：{self.base_url}"
+        except Exception as e:
+            return f"❌ 调用失败: {e}"
+
     def test_connection(self) -> str:
         """测试LLM配置是否可用，返回 "" 表示成功，否则返回错误信息。"""
         try:
