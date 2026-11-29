@@ -1222,6 +1222,133 @@ def main():
     check("启动时先装图标再建窗口",
           _app_src.index("appicon.install()") < _app_src.index("class App("))
 
+    # ---------- 15. 文字块与组件默认命名 ----------
+    print("\n[15] 文字块与组件默认命名")
+    import dash_ai as _dai
+
+    check("文字块是合法组件类型",
+          _db.TILE_TEXT in _db.TILE_KINDS and _db.TILE_TEXT == "text")
+    _tspec = _db.default_text_spec()
+    check("文字块默认 spec 带内容/名称/样式",
+          all(k in _tspec for k in ("text", "label", "body_size", "body_font")))
+    check("文字块默认字号比图表大",
+          _tspec["body_size"] > _db.default_chart_spec()["body_size"],
+          (_tspec["body_size"], _db.default_chart_spec()["body_size"]))
+
+    check("默认名按类型起（中文）", _db.default_label("chart", []) == "图表1",
+          _db.default_label("chart", []))
+    _taken = [_db.make_tile("chart", {"label": "图表1"}, 0, 0, 6, 4)]
+    check("已有同名就跳号", _db.default_label("chart", _taken) == "图表2",
+          _db.default_label("chart", _taken))
+    check("不同组件各自编号",
+          _db.default_label("pivot", _taken) == "表格1"
+          and _db.default_label("text", _taken) == "文字1")
+    check("英文默认名带空格", _db.default_label("chart", [], "en") == "Chart 1",
+          _db.default_label("chart", [], "en"))
+    check("名字写进 spec.label 就优先显示",
+          _db.tile_title({"kind": "text",
+                          "spec": {"label": "结论", "text": "x"}}) == "结论")
+    check("没名字时文字块用首行兜底",
+          _db.tile_title({"kind": "text",
+                          "spec": {"text": "第一行\n第二行"}}) == "第一行")
+    _san = _db.sanitize_layout({"tiles": [
+        {"id": "t1", "kind": "text", "gx": 0, "gy": 0, "gw": 8, "gh": 3,
+         "spec": {"text": "hi", "label": "文字1"}}]})
+    check("文字块能存进布局并读回",
+          len(_san["tiles"]) == 1 and _san["tiles"][0]["spec"]["text"] == "hi")
+
+    # AI 事实摘录：只摘真实数字，不调模型也能断言
+    _ct = _db.make_tile("chart", {"ctype": "bar", "axis": "城市", "label": "图表1",
+                                  "values": [{"column": "销售额", "agg": "sum"}]},
+                        0, 0, 20, 9)
+    _facts = _dai.tile_facts(ddf, _ct, "zh")
+    check("AI 事实带组件名与合计",
+          "图表1" in _facts and "合计" in _facts, _facts[:80])
+    _sys, _usr = _dai.build_prompt(_facts, "图表1", "zh")
+    check("提示词把事实原样带上", _facts[:40] in _usr and "编造" in _sys)
+    check("英文提示词也能构造",
+          isinstance(_dai.build_prompt(_facts, "Chart 1", "en")[0], str))
+    _vt = _db.make_tile("value", {"kind": "abs", "column": "销售额", "agg": "sum",
+                                  "label": "数值1"}, 0, 0, 8, 4)
+    check("数值卡事实含当前值", "1,500" in _dai.tile_facts(ddf, _vt, "zh"),
+          _dai.tile_facts(ddf, _vt, "zh"))
+    check("没有数据不会炸", _dai.tile_facts(None, _ct, "zh") == "")
+
+    # 界面接线
+    check("展示页有文字块类", "class TextTile" in _dp_src)
+    check("文字块不显示标题栏", "head.pack_forget" in _dp_src)
+    check("文字块永远置顶",
+          "def lift_text_tiles" in _dp_src and "lift_text_tiles()" in _dp_src)
+    check("拖图表也会把文字重新提上来",
+          "def _raise" in _dp_src and "TILE_TEXT" in _dp_src)
+    check("表格滚动条默认收起（grid_remove + 溢出才显示）",
+          "grid_remove()" in _dp_src and "def _fit_bars" in _dp_src)
+
+    _dd_src = open(os.path.join(_PROJECT, "ui", "dashboard_dialogs.py"),
+                   encoding="utf-8").read()
+    check("文字弹窗入口存在",
+          "class TextConfigDialog" in _dd_src and "def ask_text" in _dd_src)
+    check("弹窗有 AI 生成按钮与「基于：」下拉",
+          "dash.txt.ai_gen" in _dd_src and "dash.txt.based_on" in _dd_src)
+    _txt_body = _dd_src.split("class TextConfigDialog", 1)[-1].split("def ask_text")[0]
+    check("AI 结果异步回填，弹窗不阻塞", "_ai_done" in _txt_body
+          and "wait_window" not in _txt_body)
+
+    _txt_keys = ("dash.insert_text", "dash.txt.dialog", "dash.txt.edit",
+                 "dash.txt.content", "dash.txt.ai_gen", "dash.txt.based_on",
+                 "dash.txt.none", "dash.txt.need_target", "dash.txt.generating",
+                 "dash.txt.ai_done", "dash.txt.ai_failed", "dash.txt.empty",
+                 "dash.txt.font", "dash.txt.size", "dash.txt.tip", "task.ai_text")
+    _miss = [k for k in _txt_keys if k not in zh_keys or k not in en_keys]
+    check("文字块文案 i18n 齐全", not _miss, _miss)
+
+    _app_src = open(os.path.join(_PROJECT, "ui", "app.py"), encoding="utf-8").read()
+    check("App 把 AI 出口注入展示页",
+          "on_ai=self._dash_ai_text" in _app_src and "def _dash_ai_text" in _app_src)
+    check("AI 生成走后台任务槽",
+          "tasks.run(" in _app_src.split("def _dash_ai_text", 1)[-1][:1200])
+
+    _px_src = open(os.path.join(_PROJECT, "pptx_export.py"), encoding="utf-8").read()
+    check("导出支持文字块", "def _add_text" in _px_src and "TILE_TEXT" in _px_src)
+    check("导出时文字块最后画（图层顺序）", "_place(tile)" in _px_src)
+
+    if _px.available():
+        _tdir4 = tempfile.mkdtemp(prefix="_ciodata_text_")
+        try:
+            _o4 = os.path.join(_tdir4, "text.pptx")
+            _lay = {"tiles": [
+                _db.make_tile(_db.TILE_TEXT, {"text": "结论：销售额 1500",
+                                              "label": "文字1", "body_size": 16},
+                              0, 0, 40, 6),
+                _db.make_tile(_db.TILE_CHART, {"ctype": "bar", "axis": "城市",
+                                               "values": [{"column": "销售额",
+                                                           "agg": "sum"}]},
+                              0, 6, 20, 10),
+            ]}
+            _ok4, _m4 = _px.export_deck(_o4, _lay, ddf, "zh")
+            check("含文字块的看板能导出", _ok4, _m4)
+            from pptx import Presentation as _Prs4
+            from pptx.enum.shapes import MSO_SHAPE_TYPE as _ST4
+            _sh4 = list(_Prs4(_o4).slides[0].shapes)
+            _tb4 = [s for s in _sh4 if s.shape_type == _ST4.TEXT_BOX
+                    and "结论" in s.text_frame.text]
+            check("文字块导出为文本框", bool(_tb4),
+                  [str(s.shape_type) for s in _sh4])
+            check("文字块字号跟配置（16pt）",
+                  bool(_tb4)
+                  and _tb4[0].text_frame.paragraphs[0].runs[0].font.size.pt == 16)
+            check("文字块排在图表之后（压在最上层）",
+                  bool(_tb4) and _tb4[0] is _sh4[-1], _sh4[-1].name)
+            check("文字块没有铺卡片底（不挡下面的图）",
+                  len([s for s in _sh4 if s.shape_type == _ST4.AUTO_SHAPE]) == 1,
+                  len([s for s in _sh4 if s.shape_type == _ST4.AUTO_SHAPE]))
+        finally:
+            try:
+                import shutil as _sh5
+                _sh5.rmtree(_tdir4, ignore_errors=True)
+            except Exception:
+                pass
+
     print("\n" + "=" * 56)
     if _FAIL == 0:
         print(f"ALL PASSED ✅  ({_PASS} 项通过)")

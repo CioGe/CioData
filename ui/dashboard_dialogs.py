@@ -1252,6 +1252,197 @@ class PivotConfigDialog(ModalDialog):
 
 
 # ============================================================
+# 文字块
+# ============================================================
+class TextConfigDialog(ModalDialog):
+    """自由文字块：写内容 + 可选让 AI 读某张图表写一段解读。
+
+    「AI 生成」不在这里阻塞等待：交给调用方（App）丢到后台线程，
+    模型回来后再回调 `_ai_done` 填进编辑框，所以弹窗全程不假死。
+    """
+
+    def __init__(self, master, df, spec=None, targets=None, generate=None,
+                 lang="zh", editing=False):
+        super().__init__(master, i18n.t("dash.txt.edit" if editing else "dash.txt.dialog"),
+                         width=660, height=640)
+        self._df = df
+        self._lang = lang
+        s = dict(DB.default_text_spec())
+        s.update(spec or {})
+        self._spec = s
+        self._targets = [t for t in (targets or []) if isinstance(t, dict)]
+        self._generate = generate
+        self._busy = False
+
+        body = ctk.CTkFrame(self, fg_color="transparent")
+        body.pack(fill="both", expand=True, padx=18, pady=(14, 0))
+
+        self.label(body, i18n.t("dash.field.name"), top=0)
+        self.name_entry = self.entry(body, s.get("label", ""), width=600)
+        self.name_entry.pack(fill="x")
+
+        self.label(body, i18n.t("dash.txt.content"))
+        self.content = ctk.CTkTextbox(
+            body, height=186, wrap="word", font=self._fonts.small,
+            fg_color=T.SURFACE_2, border_color=T.BORDER, border_width=1,
+            text_color=T.TEXT)
+        self.content.pack(fill="x")
+        txt = str(s.get("text") or "")
+        if txt:
+            self.content.insert("1.0", txt)
+        else:
+            self.content.insert("1.0", "")
+
+        # AI 生成 + 「基于：」下拉
+        ai_row = ctk.CTkFrame(body, fg_color="transparent")
+        ai_row.pack(fill="x", pady=(10, 2))
+        self.ai_btn = PrimaryButton(ai_row, text=i18n.t("dash.txt.ai_gen"),
+                                    command=self._on_ai, height=30, width=118)
+        self.ai_btn.pack(side="left")
+        ctk.CTkLabel(ai_row, text=i18n.t("dash.txt.based_on"),
+                     font=self._fonts.small, text_color=T.TEXT_2).pack(side="left", padx=(12, 4))
+        # 下拉里允许同名（用户可能把两图都叫「销量」），所以重名时补序号，
+        # 标签 → 组件本体用字典对应，选谁都不会串。
+        self._labels = [i18n.t("dash.txt.none")]
+        self._tile_of = {}
+        for t in self._targets:
+            base = str(t.get("label") or i18n.t("dash.chart.dialog"))
+            lab, n = base, 2
+            while lab in self._tile_of:
+                lab = f"{base} ({n})"
+                n += 1
+            self._tile_of[lab] = t.get("tile")
+            self._labels.append(lab)
+        cur = i18n.t("dash.txt.none")
+        for lab, t in zip(self._labels[1:], self._targets):
+            if t.get("id") and t.get("id") == s.get("based_on"):
+                cur = lab
+                break
+        self.based_menu = self.combo(ai_row, self._labels, cur, width=250, height=30)
+        self.based_menu.pack(side="left")
+
+        self.status = ctk.CTkLabel(body, text="", font=self._fonts.tiny,
+                                   text_color=T.TEXT_3, anchor="w", justify="left",
+                                   wraplength=600)
+        self.status.pack(fill="x", pady=(4, 0))
+
+        self._build_style(body)
+
+        ctk.CTkLabel(body, text=i18n.t("dash.txt.tip"), font=self._fonts.tiny,
+                     text_color=T.TEXT_3, anchor="w").pack(fill="x", pady=(8, 0))
+        self.footer(self)
+
+    def _build_style(self, parent):
+        st = DB.style_of(self._spec)
+        box = ctk.CTkFrame(parent, fg_color=T.SURFACE, corner_radius=8,
+                           border_width=1, border_color=T.BORDER)
+        box.pack(fill="x", pady=(10, 2))
+        ctk.CTkLabel(box, text=i18n.t("dash.txt.style"), font=self._fonts.small,
+                     text_color=T.ACCENT, anchor="w").pack(fill="x", padx=12, pady=(8, 2))
+
+        fonts = pickable_families()
+        ui = self._fonts.ui_family
+        self._fonts_list = ([ui] if ui not in fonts else []) + fonts
+
+        row = ctk.CTkFrame(box, fg_color="transparent")
+        row.pack(fill="x", padx=12, pady=(2, 10))
+        ctk.CTkLabel(row, text=i18n.t("dash.txt.font"), font=self._fonts.small,
+                     text_color=T.TEXT_2, width=48, anchor="w").pack(side="left")
+        self.combo(row, self._fonts_list, st["body_font"] or ui,
+                   command=lambda v: self._set("body_font", v),
+                   width=180, height=28).pack(side="left", padx=(0, 10))
+        ctk.CTkLabel(row, text=i18n.t("dash.txt.size"), font=self._fonts.small,
+                     text_color=T.TEXT_2, width=40, anchor="w").pack(side="left")
+        self.combo(row, _SIZE_CHOICES, str(st["body_size"]),
+                   command=lambda v: self._set("body_size", v),
+                   width=68, height=28).pack(side="left")
+
+    def _set(self, key, value):
+        if key == "body_size":
+            try:
+                value = int(value)
+            except Exception:
+                return
+        self._spec[key] = value
+
+    # ---------- AI ----------
+    def _picked_tile(self):
+        try:
+            label = self.based_menu._cio_var.get()
+        except Exception:
+            label = i18n.t("dash.txt.none")
+        return self._tile_of.get(label)
+
+    def _set_status(self, text, ok=None):
+        color = T.TEXT_3 if ok is None else (T.SUCCESS if ok else T.ERROR)
+        try:
+            self.status.configure(text=text, text_color=color)
+        except Exception:
+            pass
+
+    def _on_ai(self):
+        if self._busy:
+            return
+        tile = self._picked_tile()
+        if tile is None:
+            self._set_status(i18n.t("dash.txt.need_target"), ok=False)
+            return
+        if not callable(self._generate):
+            self._set_status(i18n.t("dash.txt.need_ai"), ok=False)
+            return
+        self._busy = True
+        try:
+            self.ai_btn.configure(state="disabled", text=i18n.t("dash.txt.generating"))
+        except Exception:
+            pass
+        self._set_status(i18n.t("dash.txt.generating"))
+        try:
+            self._generate(tile, self._ai_done)
+        except Exception as e:      # 回调方同步抛错时也要把按钮放开
+            self._ai_done(None, str(e))
+
+    def _ai_done(self, text, err):
+        if not self.winfo_exists():
+            return
+        self._busy = False
+        try:
+            self.ai_btn.configure(state="normal", text=i18n.t("dash.txt.ai_gen"))
+        except Exception:
+            pass
+        if err or not text:
+            self._set_status(i18n.t("dash.txt.ai_failed", err=err or "empty"), ok=False)
+            return
+        try:
+            self.content.delete("1.0", "end")
+            self.content.insert("1.0", text)
+        except Exception:
+            pass
+        tile = self._picked_tile()
+        if isinstance(tile, dict) and tile.get("id"):
+            self._spec["based_on"] = tile.get("id")
+        self._set_status(i18n.t("dash.txt.ai_done"), ok=True)
+
+    # ---------- 汇总 ----------
+    def _collect(self):
+        spec = dict(self._spec)
+        spec["label"] = self.name_entry.get().strip()
+        try:
+            spec["text"] = self.content.get("1.0", "end").rstrip("\n")
+        except Exception:
+            spec["text"] = ""
+        spec.update(DB.style_of(spec))
+        return spec
+
+    def _ok(self):
+        spec = self._collect()
+        if not str(spec.get("text") or "").strip():
+            self._set_status(i18n.t("dash.txt.empty"), ok=False)
+            return
+        self.result = spec
+        self._close()
+
+
+# ============================================================
 # 对外的入口函数
 # ============================================================
 def ask_chart_type(master, lang="zh"):
@@ -1284,3 +1475,14 @@ def ask_chart(master, df, spec=None, lang="zh"):
 
 def ask_pivot(master, df, spec=None, lang="zh"):
     return PivotConfigDialog(master, df, spec, lang).show()
+
+
+def ask_text(master, df, spec=None, targets=None, generate=None,
+             lang="zh", editing=False):
+    """文字块弹窗。
+
+    targets:  [{"id", "kind", "label", "tile"}]，只列已经放在画布上的组件，
+              供「基于：」下拉选择；generate(tile, done) 由 App 注入（后台跑模型）。
+    """
+    return TextConfigDialog(master, df, spec, targets, generate,
+                            lang, editing).show()

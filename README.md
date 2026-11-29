@@ -56,7 +56,7 @@ To connect Databricks on the source build, double-click **`install_databricks.ba
 | 📁 Data Source | Local Excel(.xlsx/.xls)/CSV; Databricks SQL (built-in in portable, installable for source) |
 | 📝 SQL Editor | Line numbers + keyword highlighting, Ctrl+Enter to run, SQLite dialect |
 | 📋 Results Table | Pagination / click header to sort / double-click a cell to copy / one-click CSV export (UTF-8 BOM) |
-| 📊 **Dashboard** | Switch to a 16:9 canvas: drag chart / pivot / KPI tiles anywhere, snap to grid, resize freely; layout follows the window and persists |
+| 📊 **Dashboard** | Switch to a 16:9 canvas: drag chart / pivot / KPI / text tiles anywhere, snap to grid, resize freely; layout follows the window and persists |
 | 🤖 AI Chat | Natural language → SQL, one-click "Adopt & Run" or "Adopt only" |
 | 🧩 **SQL Snippet Storage** | **10 slots by default** on the top-right (adjustable 1–50): name display + edit popup + adopt into editor |
 | 🧠 AI Backend | OpenAI-compatible API / local Ollama, two isolated backends |
@@ -87,13 +87,20 @@ The `📊 Dashboard` / `← Data` toggle at the top-left of the title bar is a s
 
 **The canvas** is locked to 16:9 and scales proportionally, centred, so resizing the window never distorts it. It is divided into **40 × 22 = 880 cells** (mid-range of the 500–1000 sweet spot: fine enough to place things precisely, cheap enough to stay smooth). The `Show grid` checkbox toggles the dashed lines; uncheck it for a clean whiteboard.
 
-**Three kinds of tiles**, each inserted from the toolbar:
+**Four kinds of tiles**, each inserted from the toolbar:
 
 | Tile | Interaction |
 |------|------|
 | `+ Chart` | Pick a type, then a PivotChart-style configurator: Axis / Legend / Value (each column with its own aggregation) / Filters / sort / Top N |
 | `+ Table` | A PivotTable-style configurator: row fields (multi-select) / column field / multiple measures with multiple aggregations / Filters / totals on or off |
 | `+ Value` | Absolute number or percentage (a `÷` between two independently configured sides); aggregation is sum / average / max / min / count, with an optional filter |
+| `+ Text` | A free text block (headline / takeaway / footnote); `✨ AI write` lets the model read a tile's real numbers and draft the caption; its own font size, and it always stays on top of the charts |
+
+**Every tile gets a default name on insert** (Chart 1 / Table 1 / KPI 1 / Text 1 …, auto-incrementing past duplicates) and it is saved with the layout in `settings.json`, so it survives a restart and is what the text block's "Based on:" dropdown shows. Double-click a tile to rename it; otherwise the default stays.
+
+**Pivot scrollbars are hidden by default** — this page is meant to be projected, so the idle state must stay clean. They appear only when rows or columns genuinely do not fit, and disappear again once you enlarge the tile.
+
+**Text-block AI captions only read real numbers.** Before calling the model, the figures behind the selected tile are distilled into a fact sheet (totals / min / max / shares / the first rows of a table) and the model must write from that. No model configured or an empty answer produces a clear message instead of fluff. The text block has no title bar: hold the text to drag, double-click to edit, and it **always sits on top** — later charts or charts dragged across it never cover it, and the PPT export keeps the same stacking order.
 
 Every column offered in those dialogs is **exactly what the Data page is showing right now** (SQL result ∩ sidebar selection) and updates live. Uncheck a column on the Data page and it disappears from the dialogs, while existing tiles report "column missing" instead of crashing.
 
@@ -115,7 +122,7 @@ Every column offered in those dialogs is **exactly what the Data page is showing
 
 **The chart button on the Data page is gone**: the `📊 Chart` button above the results table and its whole callback chain have been removed. Charting now happens on the Dashboard only.
 
-**One-click PPT export.** `⤓ Export PPT` in the toolbar turns the whole canvas into **a single 16:9 `.pptx` slide**. Every tile becomes a **native PowerPoint object** — KPIs are text boxes, pivots are real tables, charts are real charts (right-click → *Edit Data* still works). It is **not a screenshot pasted onto the slide**, so each card, each label and each bar can be selected, retyped and recoloured individually. Pivot tables that would overflow their card are truncated to the available height with a trailing `…`. Card backgrounds are exported **without borders**, and title alignment / font / size plus table font and size carry over. If the target file is already open in PowerPoint you get a friendly "close it and retry" message.
+**One-click PPT export.** `⤓ Export PPT` in the toolbar turns the whole canvas into **a single 16:9 `.pptx` slide**. Every tile becomes a **native PowerPoint object** — KPIs and text blocks are text boxes, pivots are real tables, charts are real charts (right-click → *Edit Data* still works). It is **not a screenshot pasted onto the slide**, so each card, each label and each bar can be selected, retyped and recoloured individually. Pivot tables that would overflow their card are truncated to the available height with a trailing `…`. Card backgrounds are exported **without borders**, and title alignment / font / size plus table font and size carry over. Text blocks are exported without a card background and drawn last, so they never hide the chart underneath. If the target file is already open in PowerPoint you get a friendly "close it and retry" message.
 
 Numbers over 10,000 are abbreviated (1.2K / 1.2M / 1.3B in English, 1.2万 / 1.3亿 in Chinese); large scatter data is evenly sampled with the sample size shown in the hint bar.
 
@@ -212,11 +219,12 @@ CioData/
 ├── settings.py          # settings.json persistence
 ├── session.py           # session snapshot validation / source probe / re-read
 ├── semantic_layer.py    # YAML load / intent validation / deterministic SQL compile
-├── i18n.py              # zh/en UI strings (343 fully-paired keys)
+├── i18n.py              # zh/en UI strings (361 fully-paired keys)
 ├── data_loader.py       # Excel/CSV/Databricks loading
 ├── sql_engine.py        # in-memory SQLite engine + read-only checks + timeout
 ├── charting.py          # chart engine: column profiling, smart defaults, Figure building
-├── dashboard.py         # dashboard logic: grid snapping / KPI / pivot / chart series (UI-free)
+├── dashboard.py         # dashboard logic: grid snapping / KPI / pivot / chart series / default names (UI-free)
+├── dash_ai.py           # text-block AI captions: distill a tile into facts, then ask the model (UI-free)
 ├── llm_client.py        # OpenAI-compatible client + Ollama model scan
 ├── ui/                  # CustomTkinter UI
 │   ├── app.py           # main window (two-page switch, language-switch rebuild, session restore)

@@ -9,6 +9,7 @@
     数值卡 → 文本框（大数字 + 口径说明）
     透视表 → 原生表格
     图表   → 原生图表（粘到别的 PPT 里还能右键「编辑数据」）
+    文字块 → 纯文本框（不铺卡片底，叠在图表上也不会挡住图）
 所以在 PPT 里每个卡片、每段文字、每个柱子都能单独选中、改字、改颜色。
 
 坐标映射：画布逻辑坐标 1600×900 直接等比映射到 16:9 幻灯片（13.333×7.5 英寸），
@@ -544,6 +545,29 @@ def _apply_chart_colors(chart, spec, ctype):
                     pass
 
 
+def _add_text(slide, tile, left, top, width, height, lang="zh"):
+    """文字块 → 纯文本框（不铺卡片底）。
+
+    不画白底是刻意的：文字块在画布上经常叠在图表上，PPT 里也必须透出下面的图，
+    否则一块白板会把图盖掉一半。
+    """
+    from pptx.enum.text import PP_ALIGN
+
+    spec = tile.get("spec") or {}
+    st = DB.style_of(spec)
+    text = str(spec.get("text") or "")
+    if not text.strip():
+        return
+
+    pad = CARD_PAD * 0.5
+    box = _textbox(slide, left + pad, top + pad,
+                   max(0.4, width - pad * 2), max(0.3, height - pad * 2))
+    lines = [(ln, st["body_size"], False, C_TEXT) for ln in text.splitlines()]
+    if not lines:
+        return
+    _write(box.text_frame, lines, font=st["body_font"], align=PP_ALIGN.LEFT)
+
+
 # ============================================================
 # 入口
 # ============================================================
@@ -582,11 +606,16 @@ def export_deck(path, layout, df, lang="zh", title=None):
         except Exception:
             pass
 
-        for tile in tiles:
+        def _place(tile):
             kind = tile.get("kind")
             left, top, width, height = _inches(
                 DB._i(tile.get("gx", 0)), DB._i(tile.get("gy", 0)),
                 DB._i(tile.get("gw", DB.MIN_W)), DB._i(tile.get("gh", DB.MIN_H)))
+
+            # 文字块：纯文本框、无卡片底，永远最后画（= 落在最上层）
+            if kind == DB.TILE_TEXT:
+                _add_text(slide, tile, left, top, width, height, lang)
+                return
 
             _card(slide, left, top, width, height)
             _card_title(slide, left, top, width, DB.tile_title(tile, lang),
@@ -598,6 +627,13 @@ def export_deck(path, layout, df, lang="zh", title=None):
                 _add_pivot(slide, tile, df, lang, left, top, width, height)
             else:
                 _add_chart(slide, tile, df, lang, left, top, width, height)
+
+        # 两轮：先图表 / 表格 / 数值，再文字块。
+        # PowerPoint 的形状顺序就是图层顺序，这样文字和屏幕上一样压在最上面。
+        for tile in [t for t in tiles if t.get("kind") != DB.TILE_TEXT]:
+            _place(tile)
+        for tile in [t for t in tiles if t.get("kind") == DB.TILE_TEXT]:
+            _place(tile)
 
         folder = os.path.dirname(os.path.abspath(path))
         if folder and not os.path.isdir(folder):

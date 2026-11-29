@@ -247,6 +247,7 @@ class App(ctk.CTk):
             self._dash_body,
             on_change=self._on_dashboard_change,
             on_status=self._set_status,
+            on_ai=self._dash_ai_text,
         )
         self.dashboard.pack(fill="both", expand=True)
         if self._dashboard_layout:
@@ -677,6 +678,39 @@ class App(ctk.CTk):
             raise TaskFailed(i18n.t("err.llm_config"))
         return LLMClient(backend=cfg["backend"], api_key=cfg.get("api_key", ""),
                          base_url=cfg["base_url"], model=cfg["model"])
+
+    def _dash_ai_text(self, tile, done):
+        """展示页文字块的「AI 生成」：后台读表 + 写解读，结果回调给弹窗。
+
+        `done(text, err)` 由 TaskRunner 保证在主线程被调用一次，
+        弹窗自己不等结果，所以生成过程中界面不假死、也不会因为关窗报错。
+
+        注意：模型配置与当前数据视图都是从 Tk 控件读出来的，**必须先在主线程取好**
+        再进后台线程（Tk 变量跨线程读取会直接抛 "main thread is not in main loop"）。
+        """
+        try:
+            client = self._build_llm_client()
+        except TaskFailed as e:
+            done(None, str(e))
+            return
+        except Exception as e:
+            done(None, str(e))
+            return
+
+        lang = i18n.current()
+        df = self._current_view()
+        label = str((tile.get("spec") or {}).get("label") or "")
+
+        def work():
+            import dash_ai
+            facts = dash_ai.tile_facts(df, tile, lang)
+            return dash_ai.generate(client, facts, label, lang)
+
+        self.tasks.run(
+            i18n.t("task.ai_text"), work,
+            on_success=lambda text: done(text, None),
+            on_error=lambda err: done(None, err),
+        )
 
     def _test_llm(self, cfg):
         def work():

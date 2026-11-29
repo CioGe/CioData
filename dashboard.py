@@ -30,7 +30,8 @@ MIN_H = 3          # 组件最小高度（格）
 TILE_VALUE = "value"
 TILE_CHART = "chart"
 TILE_PIVOT = "pivot"
-TILE_KINDS = (TILE_VALUE, TILE_CHART, TILE_PIVOT)
+TILE_TEXT = "text"
+TILE_KINDS = (TILE_VALUE, TILE_CHART, TILE_PIVOT, TILE_TEXT)
 
 # ---------- 取数方式 ----------
 AGG_OPS = ("sum", "avg", "max", "min", "count")
@@ -765,11 +766,57 @@ def default_pivot_spec():
     }
 
 
+def default_text_spec():
+    """自由文字块：汇报页上的说明 / 结论 / 注解。
+
+    body_size 默认比图表大（文字块是给人读的正文），其余样式键与图表共用。
+    """
+    spec = _style_defaults()
+    spec.update({
+        "text": "",
+        "label": "",
+        "body_size": 14,
+        "based_on": "",       # 上次 AI 生成所基于的组件 id，纯记录用
+    })
+    return spec
+
+
+_LABEL_NOUN = {
+    "zh": {"chart": "图表", "pivot": "表格", "value": "数值", "text": "文字"},
+    "en": {"chart": "Chart", "pivot": "Table", "value": "Number", "text": "Text"},
+}
+
+
+def default_label(kind, existing=None, lang="zh"):
+    """给新组件起一个默认名字：图表 1 / 图表 2 / 文字 3 …
+
+    名字同时是「AI 生成·基于」下拉里的选项，所以必须唯一且稳定，
+    用户不改就一直用它，改了也不影响别的组件。
+    """
+    nouns = _LABEL_NOUN.get(lang, _LABEL_NOUN["zh"])
+    noun = nouns.get(kind, nouns["value"])
+    used = set()
+    for t in existing or []:
+        if not isinstance(t, dict):
+            continue
+        lab = str((t.get("spec") or {}).get("label") or "").strip()
+        if lab:
+            used.add(lab)
+    n = 1
+    while True:
+        cand = f"{noun}{n}" if lang == "zh" else f"{noun} {n}"
+        if cand not in used:
+            return cand
+        n += 1
+
+
 def default_spec(kind):
     if kind == TILE_CHART:
         return default_chart_spec()
     if kind == TILE_PIVOT:
         return default_pivot_spec()
+    if kind == TILE_TEXT:
+        return default_text_spec()
     return default_value_spec()
 
 
@@ -814,6 +861,11 @@ def tile_title(tile, lang="zh"):
     if kind == TILE_PIVOT:
         cols = spec.get("rows") or []
         return " · ".join(str(c) for c in cols) if cols else ("pivot" if lang == "en" else "透视表")
+    if kind == TILE_TEXT:
+        first = str(spec.get("text") or "").strip().splitlines()
+        if first and first[0].strip():
+            return first[0].strip()[:24]
+        return "Text" if lang == "en" else "文字"
     return "KPI" if lang == "en" else "数值"
 
 

@@ -6,7 +6,7 @@
   DashboardPage  工具栏 + 16:9 画布
   _Canvas        虚线网格背景（可隐藏 → 白板）+ 组件托管 + 缩放映射
   DashboardTile  组件基类：标题栏拖动、右下角缩放、删除、双击编辑
-  ValueTile / ChartTile / PivotTile
+  ValueTile / ChartTile / PivotTile / TextTile
 
 所有位置与尺寸以「格子」存储，渲染时按当前缩放比例换算，窗口缩放自动跟随。
 """
@@ -49,11 +49,12 @@ def _chart_style():
 # 页面
 # ============================================================
 class DashboardPage(ctk.CTkFrame):
-    def __init__(self, master, on_change=None, on_status=None, **kw):
+    def __init__(self, master, on_change=None, on_status=None, on_ai=None, **kw):
         super().__init__(master, fg_color=T.BG, corner_radius=0, **kw)
         self._fonts = _fonts()
         self._on_change = on_change
         self._on_status = on_status
+        self._on_ai = on_ai           # 文字块「AI 生成」的出口，由 App 注入
         self._df = None
         self._pending = None
         self._layout = {"tiles": [], "show_grid": True}
@@ -79,6 +80,10 @@ class DashboardPage(ctk.CTkFrame):
         self.btn_value = GhostButton(bar, text=i18n.t("dash.insert_value"),
                                      command=self._insert_value, height=30)
         self.btn_value.pack(side="left", padx=6, pady=8)
+
+        self.btn_text = GhostButton(bar, text=i18n.t("dash.insert_text"),
+                                    command=self._insert_text, height=30)
+        self.btn_text.pack(side="left", padx=6, pady=8)
 
         ctk.CTkLabel(bar, text="", font=self._fonts.tiny).pack(side="left", padx=4)
 
@@ -145,12 +150,21 @@ class DashboardPage(ctk.CTkFrame):
     # ---------- 布局 ----------
     def load_layout(self, layout):
         lay = DB.sanitize_layout(layout or {})
+        # 老布局里没有名字的组件补一个默认名（图表 1 / 表格 2 …），
+        # 否则「AI 生成 · 基于」下拉里会出现一串没法区分的自动标题。
+        taken = []
+        for t in lay.get("tiles", []):
+            spec = t.setdefault("spec", {})
+            if not str(spec.get("label") or "").strip():
+                spec["label"] = DB.default_label(t.get("kind"), taken, i18n.current())
+            taken.append(t)
         self._layout = lay
         self.grid_var.set(bool(lay.get("show_grid", True)))
         self.canvas.show_grid = bool(lay.get("show_grid", True))
         self.canvas.clear_tiles()
         for t in lay.get("tiles", []):
             self.canvas.add_tile(t)
+        self.canvas.lift_text_tiles()
         self._sync_empty()
         self.canvas.after(30, self.canvas.relayout)
 
@@ -202,9 +216,34 @@ class DashboardPage(ctk.CTkFrame):
             return
         self._add_tile(DB.TILE_VALUE, res, 8, 4)
 
+    def _insert_text(self):
+        """＋ 文字：自由文字块，可以调 AI 基于页面上已有的图表生成解读。"""
+        spec = DB.default_text_spec()
+        res = DLG.ask_text(self, self._df, spec, self.text_targets(),
+                           generate=self._on_ai, lang=i18n.current())
+        if not res:
+            return
+        self._add_tile(DB.TILE_TEXT, res, 16, 4)
+
+    def text_targets(self):
+        """「基于：」下拉的候选——只列已经放在画布上的图表 / 表格 / 数值。"""
+        out = []
+        for t in self.canvas.tiles:
+            kind = t.tile.get("kind")
+            if kind == DB.TILE_TEXT:
+                continue
+            out.append({"id": t.tile.get("id"),
+                        "kind": kind,
+                        "label": DB.tile_title(t.tile, i18n.current()),
+                        "tile": t.tile})
+        return out
+
     def _add_tile(self, kind, spec, gw, gh):
         tiles = self.canvas.tiles_spec()
         gx, gy, gw, gh = DB.find_free_slot(tiles, gw, gh)
+        spec = dict(spec or {})
+        if not str(spec.get("label") or "").strip():
+            spec["label"] = DB.default_label(kind, tiles, i18n.current())
         tile = DB.make_tile(kind, spec=spec, gx=gx, gy=gy, gw=gw, gh=gh)
         w = self.canvas.add_tile(tile)
         self._sync_empty()
@@ -393,7 +432,18 @@ class _Canvas(ctk.CTkFrame):
         t = cls(self, self.page, spec)
         self.tiles.append(t)
         t.reposition()
+        self.lift_text_tiles()
         return t
+
+    def lift_text_tiles(self):
+        """文字块永远盖在图表 / 表格上面（后插入的图表也不许压住它）。"""
+        for t in self.tiles:
+            if t.tile.get("kind") != DB.TILE_TEXT:
+                continue
+            try:
+                t.lift()
+            except Exception:
+                pass
 
     def remove_tile(self, tile):
         if tile in self.tiles:
@@ -541,11 +591,20 @@ class DashboardTile(tk.Frame):
         except Exception:
             pass
 
-    def _drag_start(self, event):
+    def _raise(self):
+        """把当前卡片提到最前；但如果它不是文字块，还得把文字块重新压回最上面。"""
         try:
             self.lift()
         except Exception:
             pass
+        if self.tile.get("kind") != DB.TILE_TEXT:
+            try:
+                self.page.canvas.lift_text_tiles()
+            except Exception:
+                pass
+
+    def _drag_start(self, event):
+        self._raise()
         self.page.select_tile(self)
         self._drag = (event.x_root, event.y_root, self.tile["gx"], self.tile["gy"])
 
@@ -571,10 +630,7 @@ class DashboardTile(tk.Frame):
         self.page.commit()
 
     def _resize_start(self, event):
-        try:
-            self.lift()
-        except Exception:
-            pass
+        self._raise()
         self.page.select_tile(self)
         self._resize = (event.x_root, event.y_root, self.tile["gw"], self.tile["gh"])
 
@@ -807,7 +863,52 @@ class PivotTile(DashboardTile):
         tree.grid(row=0, column=0, sticky="nsew")
         vsb.grid(row=0, column=1, sticky="ns")
         hsb.grid(row=1, column=0, sticky="ew")
+        # 滚动条默认不露面：这张页是拿去汇报的，静止状态必须干净。
+        # 只有内容真的装不下才把它请出来，把卡片拉大之后又会自动收回去。
+        vsb.grid_remove()
+        hsb.grid_remove()
+        self._bars = (tree, vsb, hsb)
+        self._bar_shown = [False, False]
+        self.after(60, self._fit_bars)
         self._apply_tree_theme(tree, sname)
+
+    def _fit_bars(self, tries=0):
+        """按「是否真的溢出」决定滚动条去留。加竖条会挤窄表格，所以要多量一轮。"""
+        bars = getattr(self, "_bars", None)
+        if not bars:
+            return
+        try:
+            if not self.winfo_exists():
+                return
+        except Exception:
+            return
+        tree, vsb, hsb = bars
+        try:
+            tree.update_idletasks()
+            y0, y1 = tree.yview()
+            x0, x1 = tree.xview()
+        except Exception:
+            return
+        need = ((y1 - y0) < 0.998, (x1 - x0) < 0.998)
+        changed = False
+        for idx, bar, where in ((0, vsb, {"row": 0, "column": 1, "sticky": "ns"}),
+                                (1, hsb, {"row": 1, "column": 0, "sticky": "ew"})):
+            if bool(need[idx]) == bool(self._bar_shown[idx]):
+                continue
+            changed = True
+            self._bar_shown[idx] = bool(need[idx])
+            try:
+                if need[idx]:
+                    bar.grid(**where)
+                else:
+                    bar.grid_remove()
+            except Exception:
+                pass
+        if changed and tries < 2:
+            try:
+                self.after(40, lambda: self._fit_bars(tries + 1))
+            except Exception:
+                pass
 
     def _apply_tree_theme(self, tree, sname="Dash.Treeview"):
         light = ctk.get_appearance_mode() == "Light"
@@ -835,8 +936,131 @@ class PivotTile(DashboardTile):
             self.page.commit()
 
 
+# ============================================================
+# 文字块
+# ============================================================
+class TextTile(DashboardTile):
+    """自由文字块：标题 / 结论 / 注解。
+
+    刻意不显示标题栏——汇报页上的文字就是文字本身，再加一条灰标题只会把版面切碎。
+    拖动靠「按住文字本身」；选中时左上 ✥、右上 ✕、右下 ◢。
+    重排 / 拖动 / 缩放之后都会 lift 回最上层，所以文字永远不会被图表盖住。
+    """
+
+    _text = None      # 类属性：基类 __init__ 里会先跑一次 render()
+
+    def __init__(self, master, page, tile):
+        super().__init__(master, page, tile)
+        # 标题栏没用了，收起来；正文上边留一条窄带，选中时的 ✥ 才有地方站
+        try:
+            self.head.pack_forget()
+            self.body.pack_configure(padx=10, pady=(14, 10))
+        except Exception:
+            pass
+        # 基类的 ✕ / ✥ 都挂在 head 里，head 一藏就跟着消失，所以另做一套
+        self.close_btn = ctk.CTkLabel(self, text="✕", font=self._fonts.tiny,
+                                      text_color=T.TEXT_3, width=18, cursor="hand2",
+                                      fg_color=T.resolve(T.SURFACE))
+        self.close_btn.bind("<Button-1>", lambda _e: self._delete())
+        self.close_btn.bind("<Enter>", lambda _e: self.close_btn.configure(text_color=T.ERROR))
+        self.close_btn.bind("<Leave>", lambda _e: self.close_btn.configure(text_color=T.TEXT_3))
+        self.mark = ctk.CTkLabel(self, text="✥", font=self._fonts.tiny,
+                                 text_color=T.ACCENT, width=14, cursor="fleur",
+                                 fg_color=T.resolve(T.SURFACE))
+        self._bind_drag(self)
+        self._bind_drag(self.body)
+        self.render()
+        self._bind_select()
+
+    # ---------- 交互 ----------
+    def _bind_drag(self, w):
+        w.bind("<ButtonPress-1>", self._drag_start, add="+")
+        w.bind("<B1-Motion>", self._drag_move, add="+")
+        w.bind("<ButtonRelease-1>", self._drag_end, add="+")
+        w.bind("<Double-Button-1>", lambda _e: self.edit(), add="+")
+
+    def set_selected(self, on):
+        on = bool(on)
+        self._selected = on
+        try:
+            self.configure(highlightthickness=1 if on else 0)
+        except Exception:
+            pass
+        try:
+            if on:
+                self.mark.place(x=2, y=0)
+                self.close_btn.place(relx=1.0, x=-2, y=0, anchor="ne")
+                self.handle.place(relx=1.0, rely=1.0, anchor="se", x=-1, y=-1)
+                self.lift()
+            else:
+                self.mark.place_forget()
+                self.close_btn.place_forget()
+                self.handle.place_forget()
+        except Exception:
+            pass
+
+    # ---------- 内容 ----------
+    def _tk_font(self):
+        spec = self._spec()
+        fam = spec.get("body_font") or self._fonts.ui_family
+        return (fam, DC.body_size(spec))
+
+    def render(self):
+        self.clear_body()
+        txt = str(self._spec().get("text") or "")
+        self._text = tk.Label(
+            self.body, text=txt, bg=T.resolve(T.SURFACE), fg=T.resolve(T.TEXT),
+            font=self._tk_font(), justify="left", anchor="nw",
+            wraplength=200, bd=0, highlightthickness=0)
+        self._text.pack(fill="both", expand=True)
+        self._bind_drag(self._text)
+        try:
+            self.after_idle(self._fit_wrap)
+        except Exception:
+            pass
+
+    def _fit_wrap(self):
+        """按卡片实际宽度重算换行宽度，窗口缩放 / 拖大拖小时文字跟着重排。"""
+        try:
+            w = self.body.winfo_width()
+        except Exception:
+            return
+        if w <= 40 or self._text is None:
+            return
+        try:
+            self._text.configure(wraplength=max(80, w - 4))
+        except Exception:
+            pass
+
+    def reposition(self):
+        super().reposition()
+        try:
+            self.after_idle(self._fit_wrap)
+        except Exception:
+            pass
+
+    def apply_theme(self):
+        super().apply_theme()
+        for w in (self.close_btn, self.mark):
+            try:
+                w.configure(fg_color=T.resolve(T.SURFACE))
+            except Exception:
+                pass
+
+    def edit(self):
+        res = DLG.ask_text(self, self.page._df, self.tile.get("spec"),
+                           self.page.text_targets(), generate=self.page._on_ai,
+                           lang=i18n.current(), editing=True)
+        if res:
+            self.tile["spec"] = res
+            self.render()
+            self._apply_title_style()
+            self.page.commit()
+
+
 _TILE_CLASS = {
     DB.TILE_VALUE: ValueTile,
     DB.TILE_CHART: ChartTile,
     DB.TILE_PIVOT: PivotTile,
+    DB.TILE_TEXT: TextTile,
 }
