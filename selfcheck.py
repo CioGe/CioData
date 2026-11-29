@@ -1563,6 +1563,178 @@ def main():
           not [c for c in _codes if ("project." + c) not in zh_keys],
           [c for c in _codes if ("project." + c) not in zh_keys])
 
+    # ---------- 17. AI 事实对齐（交叉表 / 多度量）与 value_map 语义 ----------
+    print("\n[17] AI 事实对齐与 value_map 语义")
+    _dx = pd.DataFrame({
+        "城市": ["上海", "上海", "北京", "北京", "广州", "广州"],
+        "渠道": ["线上", "线下", "线上", "线下", "线上", "线下"],
+        "销售额": [700.0, 300.0, 400.0, 100.0, 600.0, 50.0],
+        "成本": [500.0, 200.0, 250.0, 80.0, 400.0, 30.0],
+    })
+    _pspec = {"rows": ["城市"], "cols": ["渠道"],
+              "values": [{"column": "销售额", "agg": "sum"},
+                         {"column": "成本", "agg": "sum"}],
+              "show_totals": True}
+    _pf = _db.pivot_frame(_dx, _pspec, "zh")
+    check("交叉表返回数值列元数据",
+          len(_pf.get("raw_columns") or []) == len(_pf["columns"]) - 1,
+          _pf.get("raw_columns"))
+
+    # 每个单元格都要和手工账对得上：旧代码按 values 顺序硬对齐，交叉表会串列
+    _man = {}
+    for _c, _ch, _v, _k in (
+            _dx.groupby(["城市", "渠道"])[["销售额", "成本"]].sum()
+            .reset_index().itertuples(index=False, name=None)):
+        _man[(_c, _ch)] = (_v, _k)
+    _mis = []
+    for _row, _rawrow in zip(_pf["rows"], _pf["raw"]):
+        for _j, _m in enumerate(_pf["raw_columns"]):
+            _want = _man.get((_row[0], _m["category"]), (None, None))
+            _w = _want[0] if _m["column"] == "销售额" else _want[1]
+            if _rawrow[1 + _j] != _w:
+                _mis.append((_row[0], _m["category"], _m["column"],
+                             _rawrow[1 + _j], _w))
+    check("交叉表 raw 与度量一一对应（不串列）", not _mis, _mis)
+
+    _pm = _dai.tile_model(_dx, _db.make_tile("pivot", _pspec, 0, 0, 20, 10), "zh")
+    _pnames = [m["name"] for m in _pm["metrics"]]
+    check("交叉表按度量分组（两个度量各一条）",
+          sorted(_pnames) == ["成本", "销售额"], _pnames)
+    _money = next(m for m in _pm["metrics"] if m["name"] == "销售额")
+    check("交叉表每个度量取到自己的值",
+          dict(_money["items"]).get("上海 / 线上") == 700.0, _money["items"][:3])
+    check("交叉表保留全部列值（不只第一个）",
+          len(_money["items"]) == 6, len(_money["items"]))
+    _pfacts = _dai.render_facts(_pm, "zh")
+    check("交叉表清单保留口径与单位提示",
+          "聚合方式=求和" in _pfacts and "单位" in _pfacts)
+
+    # 图例 × 多度量：系列自带 column/agg，不能靠序号去对 spec.values
+    _cspec = {"ctype": "bar", "axis": "城市", "legend": "渠道", "label": "图表1",
+              "values": [{"column": "销售额", "agg": "sum"},
+                         {"column": "成本", "agg": "sum"}]}
+    _cs = _db.chart_series(_dx, _cspec, "zh")
+    check("图例展开后每个系列都带度量元数据",
+          bool(_cs["series"]) and all(s.get("column") for s in _cs["series"]),
+          [(s["name"], s.get("column")) for s in _cs["series"]])
+    _cm = _dai.tile_model(_dx, _db.make_tile("chart", _cspec, 0, 0, 20, 9), "zh")
+    _cmap = {m["name"]: dict(m["items"]) for m in _cm["metrics"]}
+    check("图例系列不把成本算到销售额名下",
+          _cmap.get("线上 · 销售额", {}).get("上海") == 700.0
+          and _cmap.get("线上 · 成本", {}).get("上海") == 500.0, _cmap)
+    _cfacts = _dai.render_facts(_cm, "zh")
+    check("多度量清单不超长、尾部提示不被截断",
+          len(_cfacts) <= _dai.MAX_FACTS_CHARS and "[注意" in _cfacts, len(_cfacts))
+
+    # 没有行字段：唯一那行就是合计，不能当成「名为 TOTAL 的分类」，更不能崩
+    _fspec = {"rows": [], "values": [{"column": "销售额", "agg": "sum"}],
+              "show_totals": True}
+    _fm = _dai.tile_model(_dx, _db.make_tile("pivot", _fspec, 0, 0, 10, 5), "zh")
+    _ffacts = _dai.render_facts(_fm, "zh")
+    check("无行字段时识别为合计而不是分类",
+          "[合计" in _ffacts and "唯一分类" not in _ffacts,
+          _ffacts.replace("\n", " | "))
+    check("空分类不会让渲染崩掉（只有合计行）",
+          "合计" in _dai.render_facts(
+              {"ok": True, "label": "x", "kind": "透视表",
+               "metrics": [{"name": "销售额", "agg": "sum", "items": [],
+                            "total": 100.0, "head": ""}]}, "zh"))
+
+    # value_map 在 != / IN / NOT IN 下的语义（片段自身带比较符，不能照抄）
+    import semantic_layer as _sl3
+    from sql_engine import validate_readonly_query as _rov
+
+    _ymap = ("meta:\n  name: t\n  table: df\n"
+             "metrics:\n  m:\n    name: M\n    condition: \"1=1\"\n"
+             "dimensions:\n  wave:\n    name: W\n    column: wave\n"
+             "    enum_values: [\"Wave1\", \"Wave2\", \"Wave3\"]\n"
+             "    value_map:\n"
+             "      Wave1: \"wave LIKE 'Wave1%'\"\n"
+             "      Wave2: \"wave LIKE 'Wave2%'\"\n"
+             "time_presets:\n  all:\n    name: All\n    sql: \"\"\n")
+    _fd9, _p9 = tempfile.mkstemp(suffix=".yaml")
+    try:
+        os.write(_fd9, _ymap.encode("utf-8"))
+        os.close(_fd9)
+        _lay3 = _sl3.load_file(_p9)
+
+        def _c3(op, val):
+            _ok3, _it3 = _lay3.validate(json.dumps(
+                {"metric": "m",
+                 "filters": [{"dimension": "wave", "op": op, "value": val}]},
+                ensure_ascii=False))
+            return _lay3.compile(_it3) if _ok3 else ""
+
+        _eq3 = _c3("=", "Wave1")
+        _ne3 = _c3("!=", "Wave1")
+        _in3 = _c3("IN", ["Wave1", "Wave3"])
+        _nin3 = _c3("NOT IN", ["Wave1", "Wave2"])
+        check("value_map 等值仍展开为片段", "wave LIKE 'Wave1%'" in _eq3, _eq3)
+        check("value_map 用于 != 时整体取反",
+              "NOT (wave LIKE 'Wave1%')" in _ne3 and "wave != 'Wave1'" not in _ne3,
+              _ne3)
+        check("value_map 用于 IN 时 OR 展开、未映射值仍精确匹配",
+              " OR " in _in3 and "wave IN ('Wave3')" in _in3, _in3)
+        check("value_map 用于 NOT IN 时整体取反",
+              "NOT (" in _nin3 and "wave NOT IN" not in _nin3, _nin3)
+        check("映射展开后的 SQL 仍通过只读校验",
+              all(_rov(x)[0] for x in (_eq3, _ne3, _in3, _nin3) if x))
+    finally:
+        if os.path.exists(_p9):
+            os.remove(_p9)
+
+    # 映射 key 必须在枚举白名单里，否则 LLM 永远填不到它（静默失效）
+    _ybad = _ymap.replace('      Wave2: "wave LIKE \'Wave2%\'"',
+                          '      Wave9: "wave LIKE \'Wave9%\'"')
+    _fd10, _p10 = tempfile.mkstemp(suffix=".yaml")
+    try:
+        os.write(_fd10, _ybad.encode("utf-8"))
+        os.close(_fd10)
+        try:
+            _sl3.load_file(_p10)
+            check("value_map 的 key 必须在 enum_values 里", False, "没有报错")
+        except _sl3.SemanticError as _e10:
+            check("value_map 的 key 必须在 enum_values 里",
+                  "enum_values" in str(_e10), _e10)
+    finally:
+        if os.path.exists(_p10):
+            os.remove(_p10)
+
+    _yno = ("meta:\n  name: t\n  table: df\n"
+            "metrics:\n  m:\n    name: M\n    condition: \"1=1\"\n"
+            "dimensions:\n  wave:\n    name: W\n    column: wave\n"
+            "    value_map:\n      Wave1: \"wave LIKE 'Wave1%'\"\n"
+            "time_presets:\n  all:\n    name: All\n    sql: \"\"\n")
+    _fd11, _p11 = tempfile.mkstemp(suffix=".yaml")
+    try:
+        os.write(_fd11, _yno.encode("utf-8"))
+        os.close(_fd11)
+        try:
+            _sl3.load_file(_p11)
+            check("没有 enum_values 时 value_map 不被误拦", True)
+        except _sl3.SemanticError as _e11:
+            check("没有 enum_values 时 value_map 不被误拦", False, _e11)
+    finally:
+        if os.path.exists(_p11):
+            os.remove(_p11)
+
+    # 复杂组件正文会超预算：[注意] 行是硬约束，不能被截断掉
+    _bigdf = pd.DataFrame({
+        "城市": ["城%d" % (i % 7) for i in range(200)],
+        "渠道": ["渠%d" % (i % 3) for i in range(200)],
+        "额": [float(i) for i in range(200)],
+        "本": [float(i) * 0.5 for i in range(200)],
+    })
+    _bspec = {"ctype": "bar", "axis": "城市", "legend": "渠道", "label": "图表9",
+              "values": [{"column": "额", "agg": "sum"},
+                         {"column": "本", "agg": "sum"}]}
+    _bfacts = _dai.tile_facts(_bigdf, _db.make_tile("chart", _bspec, 0, 0, 20, 9), "zh")
+    check("正文超预算时仍保留注意行（护栏不能被截掉）", "[注意" in _bfacts, len(_bfacts))
+    check("截断会明说已省略（不让模型当全量）",
+          "省略" in _bfacts or "过长" in _bfacts, _bfacts[-100:])
+    check("截断后总长仍受控",
+          len(_bfacts) <= _dai.MAX_FACTS_CHARS + 240, len(_bfacts))
+
     print("\n" + "=" * 56)
     if _FAIL == 0:
         print(f"ALL PASSED ✅  ({_PASS} 项通过)")

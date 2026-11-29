@@ -153,6 +153,14 @@ def load_file(path: str) -> "SemanticLayer":
                 if not str(key).strip() or not isinstance(frag, str) or not frag.strip():
                     raise SemanticError(
                         f"dimensions.{did}.value_map 的每项都必须是 非空key: 非空SQL片段")
+            # key 必须是枚举白名单里的逻辑组名，否则 LLM 永远不会填它，
+            # 映射静默失效；与 YAML 编辑器前端的校验口径保持一致。
+            enum = _as_str_list(d.get("enum_values"))
+            if enum:
+                for key in vm:
+                    if str(key) not in enum:
+                        raise SemanticError(
+                            f"dimensions.{did}.value_map 的 key {key} 不在 enum_values 白名单里")
 
     presets = raw.get("time_presets")
     if not isinstance(presets, dict) or "all" not in presets:
@@ -352,15 +360,38 @@ class SemanticLayer:
             value = f.get("value")
 
             # value_map：逻辑值 → SQL 片段（来自 YAML，管理员可信）。
-            # 只处理单值；IN / NOT IN 的多值列表仍走普通转义路径。
-            # LLM 永远看不到映射表，因此无法自己注入通配符或 SQL 片段；
-            # 展开后的整条 SQL 仍会在函数末尾过 validate_readonly_query。
+            # 片段本身已含比较符，所以只适用于 = / != / IN / NOT IN：
+            #   =      → (片段)
+            #   !=     → NOT (片段)     ← 照抄片段会让条件语义反转
+            #   IN     → 命中的片段 OR 起来，未命中的值仍走转义
+            #   NOT IN → NOT (上述 OR 表达式)
+            # > >= < <= LIKE 不套映射，免得片段里的 LIKE 跟外层比较符打架。
+            # LLM 看不到映射表；展开后的整条 SQL 仍过 validate_readonly_query。
             vm = dim.get("value_map") or {}
-            mapped = None
-            if isinstance(vm, dict) and not isinstance(value, (list, tuple)):
-                mapped = vm.get(str(value))
-            if mapped is not None:
-                conds.append(f"({str(mapped).strip()})")
+            use_map = isinstance(vm, dict) and op in ("=", "!=", "IN", "NOT IN")
+            if use_map and op in ("IN", "NOT IN"):
+                vals = value if isinstance(value, (list, tuple)) else [value]
+                parts, plain = [], []
+                for v in vals:
+                    frag = str(vm.get(str(v), "")).strip()
+                    if frag:
+                        parts.append(f"({frag})")
+                    else:
+                        plain.append(v)
+                if plain:
+                    parts.append(f"{_ident(col)} IN {_sql_value('IN', plain)}")
+                if parts:
+                    expr = "(" + " OR ".join(parts) + ")"
+                    conds.append(f"NOT {expr}" if op == "NOT IN" else expr)
+                else:
+                    conds.append(f"{_ident(col)} {op} {_sql_value(op, value)}")
+            elif use_map:
+                frag = str(vm.get(str(value), "")).strip()
+                if frag:
+                    expr = f"({frag})"
+                    conds.append(f"NOT {expr}" if op == "!=" else expr)
+                else:
+                    conds.append(f"{_ident(col)} {op} {_sql_value(op, value)}")
             else:
                 conds.append(f"{_ident(col)} {op} {_sql_value(op, value)}")
 

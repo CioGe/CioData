@@ -446,7 +446,9 @@ def pivot_frame(df, spec, lang="zh"):
             cells, nums = _total_row(rows_cols, d, values, lang)
             data.append(cells)
             raw.append([None] * len(head) + nums)
-        return {"columns": columns, "rows": data, "raw": raw, "error": ""}
+        meta_cols = [{"column": str(v["column"]), "category": ""} for v in values]
+        return {"columns": columns, "rows": data, "raw": raw,
+                "raw_columns": meta_cols, "error": ""}
 
     # 有列字段：单列字段做交叉，多列字段拼接
     ckey = cols_cols[0] if len(cols_cols) == 1 else None
@@ -511,6 +513,7 @@ def _flatten_pivot(pt, rows_cols, values, lang):
     """把多级列（度量, 列值）压平成单行表头。"""
     columns = [str(c) for c in rows_cols]
     col_labels = []
+    col_meta = []
     for top in pt.columns:
         # top 是 (value列, 列值) 或 (value列,) 视 pandas 版本而定
         if isinstance(top, tuple):
@@ -518,6 +521,8 @@ def _flatten_pivot(pt, rows_cols, values, lang):
         else:
             vcol, cval = top, ""
         col_labels.append(f"{cval} · {vcol}")
+        # AI 解读靠这份元数据把 raw 数值列对回度量，不能从展示文本反推
+        col_meta.append({"column": str(vcol), "category": str(cval)})
     columns += col_labels
     data, raw = [], []
     for idx, values_row in pt.iterrows():
@@ -528,7 +533,8 @@ def _flatten_pivot(pt, rows_cols, values, lang):
             cells.append(fmt_number(x, 2, lang))
         data.append(cells)
         raw.append([None] * len(rows_cols) + nums)
-    return {"columns": columns, "rows": data, "raw": raw, "error": ""}
+    return {"columns": columns, "rows": data, "raw": raw,
+            "raw_columns": col_meta, "error": ""}
 
 
 # ============================================================
@@ -538,7 +544,9 @@ def chart_series(df, spec, lang="zh", max_categories=60, max_series=24):
     """把透视配置转成绘图用的系列数据。
 
     spec: {ctype, axis, legend, values:[{column,agg}], filters, sort, top_n}
-    返回 {x:[标签], series:[{name, values:[..]}], note, error}
+    返回 {x:[标签], series:[{name, values:[..], column, agg}], note, error}
+    column/agg 跟着系列一起返回：有图例时 series 是「图例值 × 度量」展开，
+    调用方不能拿序号去对齐 spec["values"]。
     """
     if df is None or len(df.columns) == 0:
         return {"x": [], "series": [], "note": "", "error": "no_data"}
@@ -578,6 +586,7 @@ def chart_series(df, spec, lang="zh", max_categories=60, max_series=24):
                 "name": f"{v['column']} vs {axis}",
                 "x": [float(t) for t in pts["x"].tolist()],
                 "values": [float(t) for t in pts["y"].tolist()],
+                "column": v["column"], "agg": v.get("agg", "sum"),
             })
         if not out_series:
             return {"x": [], "series": [], "note": "", "error": "not_numeric"}
@@ -619,7 +628,9 @@ def chart_series(df, spec, lang="zh", max_categories=60, max_series=24):
                     vals = []
             else:
                 vals = [g.iloc[0][col]] if len(g) else []
-            series.append({"name": f"{v['column']}({v.get('agg', 'sum')})", "values": _nums(vals)})
+            series.append({"name": f"{v['column']}({v.get('agg', 'sum')})",
+                           "values": _nums(vals), "column": v["column"],
+                           "agg": v.get("agg", "sum")})
     else:
         legend_vals = list(dict.fromkeys(d[legend].tolist()))
         if len(legend_vals) * len(values) > max_series:
@@ -642,6 +653,7 @@ def chart_series(df, spec, lang="zh", max_categories=60, max_series=24):
                 series.append({
                     "name": (f"{lv} · {v['column']}" if len(values) > 1 else f"{lv}"),
                     "values": _nums(vals),
+                    "column": v["column"], "agg": v.get("agg", "sum"),
                 })
 
     # ---------- 排序 / 截断 ----------

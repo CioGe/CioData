@@ -140,22 +140,32 @@ def _model_from_chart(df, tile, lang):
         if pts:
             xv = [p[0] for p in pts]
             yv = [p[1] for p in pts]
+            y_col = (str(series[0].get("column") or "") if series else "") or \
+                    str(values_spec[0].get("column") if values_spec else "")
             model["scatter"] = {
                 "points": len(pts),
                 "x_name": str(spec.get("axis") or ""),
-                "y_name": str(values_spec[0].get("column") if values_spec else ""),
+                "y_name": y_col,
                 "x_min": min(xv), "x_max": max(xv),
                 "y_min": min(yv), "y_max": max(yv),
             }
         return model
 
-    for i, s in enumerate(series[:4]):
+    for i, s in enumerate(series[:8]):
         vals = [_num(v) for v in (s.get("values") or [])]
         labels = x if len(x) == len(vals) else [f"#{j + 1}" for j in range(len(vals))]
-        vs = values_spec[i] if i < len(values_spec) else {}
-        col = str(vs.get("column") or s.get("name") or "")
+        # 有图例时 series 按「图例值 × 度量」展开，column/agg 由逻辑层随系列
+        # 一起返回；旧代码按序号对齐 values_spec，会把口径和列名张冠李戴。
+        col = str(s.get("column") or
+                  (values_spec[i].get("column") if i < len(values_spec) else "") or
+                  s.get("name") or "")
+        agg = s.get("agg") or (values_spec[i].get("agg", "sum")
+                               if i < len(values_spec) else "sum")
+        nm = str(s.get("name") or "").strip()
+        if nm == f"{col}({agg})":
+            nm = col
         model["metrics"].append(
-            _metric(col, vs.get("agg", "sum"), list(zip(labels, vals)),
+            _metric(nm or col, agg, list(zip(labels, vals)),
                     head=str(spec.get("axis") or "")))
     return model
 
@@ -178,29 +188,58 @@ def _model_from_pivot(df, tile, lang):
     if not raw or not cols or len(cols) <= n_head:
         return model
 
-    total_row = None
-    body = []
-    for i, line in enumerate(raw):
-        label = " ".join(str(x) for x in (rows[i] or [])[:max(1, n_head)]).strip()
-        if not label and rows[i]:
-            label = str(rows[i][0])
-        is_total = bool(rows[i]) and str(rows[i][0]).strip().upper() in ("TOTAL", "总计", "合计")
-        if is_total:
-            total_row = line
-            continue
-        body.append((label, line))
+    # raw 的每个数值列由逻辑层标注「度量 / 列字段取值」，不再按 values 顺序硬对齐：
+    # 交叉表实际是「列值 × 度量」展开，且 pandas 会按度量列名排序，
+    # 旧做法会把销售额的值挂到成本名下，还丢掉除第一个列值以外的所有单元格。
+    meta = r.get("raw_columns") or []
+    if len(meta) != len(cols) - n_head:
+        meta = []
+        for label in cols[n_head:]:
+            parts = str(label).rsplit(" · ", 1)
+            meta.append({"column": parts[1], "category": parts[0]}
+                        if len(parts) == 2
+                        else {"column": parts[0], "category": ""})
 
-    n_metrics = len(cols) - n_head
-    for j in range(min(n_metrics, len(values))):
-        v = values[j]
-        items = [(lab, line[n_head + j] if n_head + j < len(line) else None)
-                 for lab, line in body]
-        total = None
-        if total_row is not None and n_head + j < len(total_row):
-            total = total_row[n_head + j]
+    agg_of = {}
+    for v in values:
+        agg_of.setdefault(str(v.get("column") or ""), v.get("agg", "sum"))
+
+    buckets = {}
+    order = []
+    for i, line in enumerate(raw):
+        key = rows[i] if i < len(rows) else []
+        # 只看首列文本判断是不是合计行：没有行字段时（n_head=0）唯一那行
+        # 本身就是总计，此时 head_cols 为空，不能因此把它当成普通分类。
+        is_total = (bool(key)
+                    and str(key[0]).strip().upper() in ("TOTAL", "总计", "合计"))
+        row_label = " ".join(str(x) for x in key[:max(1, n_head)]).strip()
+        if not row_label and key:
+            row_label = str(key[0])
+        if not row_label:
+            row_label = "全部" if lang == "zh" else "All"
+        for j, m in enumerate(meta):
+            pos = n_head + j
+            if pos >= len(line):
+                continue
+            col = str(m.get("column") or "")
+            if col not in agg_of:
+                continue
+            b = buckets.setdefault(col, {"items": [], "total": None})
+            if col not in order:
+                order.append(col)
+            if is_total:
+                b["total"] = line[pos]
+                continue
+            cat = str(m.get("category") or "")
+            b["items"].append((f"{row_label} / {cat}" if cat else row_label, line[pos]))
+
+    for col in order:
+        b = buckets[col]
+        if not b["items"] and b["total"] is None:
+            continue
         model["metrics"].append(
-            _metric(v.get("column"), v.get("agg", "sum"), items,
-                    total=total, head=" / ".join(head_cols)))
+            _metric(col, agg_of.get(col, "sum"), b["items"],
+                    total=b["total"], head=" / ".join(head_cols)))
     return model
 
 
@@ -338,6 +377,9 @@ def render_facts(model, lang="zh"):
                           if zh else
                           f"[Total] {_exact(total, lang)} (sum of all categories, not a category)"))
 
+        if not items:
+            # 只有总计行、没有分类时不能取 items[0]（没有极值可报）
+            continue
         if len(items) == 1:
             lab, val = items[0]
             lines.append(f"[唯一分类] {lab} = {_exact(val, lang)}")
@@ -373,17 +415,42 @@ def render_facts(model, lang="zh"):
                             for v, names in ties[:3])
             lines.append(("[并列 / Ties] " + body) if zh else ("[Ties] " + body))
 
+    notes = []
     for key in dict.fromkeys(_note_keys(model, lang) + list(model.get("notes") or [])):
         text = _NOTES.get(lang, _NOTES["zh"]).get(key)
         if not text:
             continue
         metrics_agg = _agg_word(metrics[0]["agg"], lang) if metrics else ""
-        lines.append("[注意 / Note] " + text.replace("{agg}", metrics_agg))
+        notes.append("[注意 / Note] " + text.replace("{agg}", metrics_agg))
 
     if len(lines) == 1:
         lines.append("[状态] 这个组件暂时没有可解读的数字。" if zh
                      else "[Status] No numbers to interpret.")
-    return "\n".join(lines)[:MAX_FACTS_CHARS]
+    return _fit_facts(lines, notes, MAX_FACTS_CHARS, lang)
+
+
+def _fit_facts(lines, notes, limit, lang="zh"):
+    """正文按**整行**装进预算内，[注意] 行永远保留。
+
+    以前是整段 `[:limit]` 硬切，复杂组件（多度量 / 图例展开）正文一长就把尾部
+    的注意行切掉 —— 恰恰是最需要「这不是平均、别加单位」的时候提示没了，
+    等于把护栏拆了。所以正文可以少几行，约束不能少。
+    """
+    tail = "\n" + "\n".join(notes) if notes else ""
+    budget = max(240, limit - len(tail))
+    body, used, cut = [], 0, False
+    for ln in lines:
+        need = len(ln) + (1 if body else 0)
+        if used + need > budget:
+            cut = True
+            break
+        body.append(ln)
+        used += need
+    if cut:
+        body.append("[注意 / Note] 清单过长，后面的度量已省略，不要据此推断全局排名。"
+                    if lang == "zh" else
+                    "[Note] The sheet was truncated; do not infer a global ranking.")
+    return "\n".join(body) + tail
 
 
 def tile_facts(df, tile, lang="zh"):
