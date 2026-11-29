@@ -1318,6 +1318,11 @@ class TextConfigDialog(ModalDialog):
             if t.get("id") and t.get("id") == s.get("based_on"):
                 cur = lab
                 break
+        else:
+            # 新建时默认指向第一张图，点一下「AI 生成」就有内容，不用先选；
+            # 编辑已有文字块则保持原样（它可能压根不是 AI 写的）。
+            if not editing and len(self._labels) > 1:
+                cur = self._labels[1]
         self.based_menu = self.combo(ai_row, self._labels, cur, width=250, height=30)
         self.based_menu.pack(side="left")
 
