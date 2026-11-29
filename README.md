@@ -40,7 +40,7 @@ git clone <your-fork-or-this-repo>
 cd CioData
 python launcher.py             # auto-creates .venv, installs deps (mirror fallback), then runs
 # or: double-click run.bat (Windows)
-python selfcheck.py            # core self-checks (293 items)
+python selfcheck.py            # core self-checks (377 items)
 ```
 
 `launcher.py` uses your **system Python** (3.9–3.12 recommended; 3.12 best for `customtkinter`), creates a local `.venv`, installs `requirements.txt` with mirror fallback, and starts the app.
@@ -53,6 +53,7 @@ To connect Databricks on the source build, double-click **`install_databricks.ba
 
 | Module | Description |
 |------|------|
+| 💾 **Project Files** | Top of the sidebar — `Save Project As…` / `Open Project…` packs the loaded data, every dashboard tile, the SQL and the ticked columns into one `.cioproj`; reopens anywhere, even after the source file is gone |
 | 📁 Data Source | Local Excel(.xlsx/.xls)/CSV; Databricks SQL (built-in in portable, installable for source) |
 | 📝 SQL Editor | Line numbers + keyword highlighting, Ctrl+Enter to run, SQLite dialect |
 | 📋 Results Table | Pagination / click header to sort / double-click a cell to copy / one-click CSV export (UTF-8 BOM) |
@@ -66,6 +67,19 @@ To connect Databricks on the source build, double-click **`install_databricks.ba
 | 📜 Run Log | Linear collapsible per-step record from YAML to SQL for every question; memory-only, cleared on exit |
 | 🛠️ YAML Editor | Single-file offline HTML in the package; maintain business definitions through forms |
 | 🌙 Theme / 🌐 Language | One-click light/dark toggle; Chinese/English UI switch (state preserved) |
+
+### New: Project Files (v3.6)
+
+A **💾 Project** card now sits at the top of the sidebar:
+
+- **Save Project As…** — the system save dialog defaults to the last-used folder (Documents the first time) and packs *everything you have open* — the loaded data, every dashboard tile (position, size, colours, fonts), the SQL, the ticked columns and the page number — into a single `.cioproj`.
+- **Open Project…** — pick a `.cioproj` and the whole workspace comes back. **It works on another machine, or after the source file was deleted or renamed**, because the data itself travels inside the file.
+
+A `.cioproj` is a plain zip (rename it to `.zip` and unzip it): `meta.json` (source, SQL, ticked columns, paging, column names + type table, preferences) + `layout.json` (dashboard layout and every tile spec) + `data.csv` (the data snapshot). The result table is **not** stored — it is recomputed by replaying the last SQL against the restored data, so the view can never disagree with the data; if that SQL no longer runs you get the raw data plus a hint.
+
+**A project is not the same as session restore**: the session snapshot (`settings.json` → `session`) is a few KB and only stores a source reference plus view state, so it breaks the moment the file is gone; a project carries the data with it, which is what you use to deliver, archive or hand over. Opening a project clears the current AI chat and run log (new project, new context) but leaves your UI language and theme alone.
+
+Writes go to a temp file in the same folder and are atomically swapped in, so a crash can't corrupt the previous project. Bad files, missing data and files written by a newer version each produce one clear message instead of a crash. A project file contains your real data — think before sharing it.
 
 ### New: SQL Snippet Storage (v3.4)
 
@@ -218,8 +232,9 @@ CioData/
 ├── config.py            # config center + 4 fixed prompts (intent/fallback, zh+en)
 ├── settings.py          # settings.json persistence
 ├── session.py           # session snapshot validation / source probe / re-read
+├── project.py           # .cioproj archive: zip(data.csv + layout.json + meta.json), UI-free
 ├── semantic_layer.py    # YAML load / intent validation / deterministic SQL compile
-├── i18n.py              # zh/en UI strings (361 fully-paired keys)
+├── i18n.py              # zh/en UI strings (381 fully-paired keys)
 ├── data_loader.py       # Excel/CSV/Databricks loading
 ├── sql_engine.py        # in-memory SQLite engine + read-only checks + timeout
 ├── charting.py          # chart engine: column profiling, smart defaults, Figure building
@@ -227,8 +242,8 @@ CioData/
 ├── dash_ai.py           # text-block AI captions: distill a tile into facts, then ask the model (UI-free)
 ├── llm_client.py        # OpenAI-compatible client + Ollama model scan
 ├── ui/                  # CustomTkinter UI
-│   ├── app.py           # main window (two-page switch, language-switch rebuild, session restore)
-│   ├── sidebar.py       # left config panel
+│   ├── app.py           # main window (two-page switch, language-switch rebuild, session/project restore)
+│   ├── sidebar.py       # left config panel (project / data source / fields / model)
 │   ├── workspace.py     # SQL editor + results table
 │   ├── dashboard_page.py    # dashboard: 16:9 canvas + dashed grid + drag/resize + tile host
 │   ├── dashboard_dialogs.py # dashboard dialogs: chart / pivot / value / multi-pick (live preview + colors)
@@ -240,7 +255,7 @@ CioData/
 │   ├── sql_editor.py    # line-numbered highlighted editor
 │   ├── data_table.py    # paginated sortable table
 │   └── ...
-├── selfcheck.py         # core self-checks (293 items)
+├── selfcheck.py         # core self-checks (377 items)
 ├── generate_sample.py   # Chinese sample-data generator
 ├── generate_sample_en.py# English sample-data generator
 ├── assets/              # icon (icon.png / icon.ico)

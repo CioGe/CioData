@@ -47,6 +47,8 @@ _DEFAULTS = {
     # 只存数据源引用与视图状态，不存数据本身；详见 session.py
     "restore_session": True,
     "session": {},
+    # 项目文件（.cioproj）：上次另存为/打开所在的文件夹，下次对话框直接落在这里
+    "project_dir": "",
     # Databricks
     "db_host": "",
     "db_http_path": "",

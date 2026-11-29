@@ -40,7 +40,7 @@ git clone <your-fork-or-this-repo>
 cd CioData
 python launcher.py             # 自动创建 .venv、装依赖（多镜像回退）后启动
 # 或直接双击 run.bat（Windows）
-python selfcheck.py            # 核心逻辑自检（293 项）
+python selfcheck.py            # 核心逻辑自检（377 项）
 ```
 
 `launcher.py` 使用**本机 Python**（推荐 3.12；3.9–3.12 均可，`customtkinter` 在 3.12 上最稳），自动创建本地 `.venv`、按 `requirements.txt` 安装依赖（清华/阿里/官方镜像自动回退），然后启动应用。
@@ -53,6 +53,7 @@ python selfcheck.py            # 核心逻辑自检（293 项）
 
 | 模块 | 说明 |
 |------|------|
+| 💾 **项目存档** | 侧栏最上方 `项目另存为…` / `加载项目…`：把当前数据 + 展示页全部图表 + SQL + 勾选列打包成一个 `.cioproj`，换机器、源文件被删也照样能开 |
 | 📁 数据源 | 本地 Excel(.xlsx/.xls)/CSV；Databricks SQL 连接（便携版内置，源码版一键装） |
 | 📝 SQL 编辑器 | 行号 + 关键字高亮，Ctrl+Enter 运行，SQLite 方言 |
 | 📋 结果表格 | 分页 / 点表头排序 / 双击单元格复制 / 一键导 CSV（UTF-8 BOM） |
@@ -66,6 +67,19 @@ python selfcheck.py            # 核心逻辑自检（293 项）
 | 📜 运行日志 | 每次提问按 Step 线性折叠记录从 YAML 到 SQL 的全过程；仅内存，关闭即清空 |
 | 🛠️ YAML 编辑器 | 包内单文件 HTML，浏览器离线打开，表单式维护业务口径 |
 | 🌙 主题 / 🌐 语言 | 浅色/暗色一键切换；中文/English 界面切换（状态不丢） |
+
+### 新增：项目存档（v3.6）
+
+侧栏最上方多了一张 **💾 项目** 卡片：
+
+- **项目另存为…**：系统保存框默认落在**上次用过的文件夹**（第一次是「文档」），把「现在开着的一切」——已加载的数据、展示页每一张图/表/文字块（含位置、尺寸、配色、字号）、SQL、勾选列、页码——打包成一个 `.cioproj`。
+- **加载项目…**：系统打开框找 `.cioproj`，一键整体还原。**换机器、源文件被删/改名都照样能开**，因为数据本体也在包里。
+
+`.cioproj` 是标准 zip（改名为 `.zip` 可直接解压）：`meta.json`（数据源、SQL、勾选列、页码、列名与列类型、偏好）+ `layout.json`（展示页布局与全部配置）+ `data.csv`（数据快照）。结果表**不存**，靠上次那条 SQL 在还原数据上重跑，所以视图和数据永远对得上；跑不通时退回原始数据并提示。
+
+**项目 ≠ 关闭后恢复会话**：会话快照（`settings.json` → `session`）只有几 KB，只记数据源引用和视图状态，源文件没了就恢复不了；项目文件把数据一起带走，用于交付/归档/备份。加载项目会清空当前 AI 对话与运行日志（换项目即换上下文），但不改界面语言和主题。
+
+写入是「先写同目录临时文件再原子替换」，中途断电不会毁掉旧项目；坏文件、缺数据、更高版本创建的文件都只给一句明确提示，不会崩。项目文件含真实数据，发人前请自行判断。
 
 ### 新增：SQL 语句 DIY 存储（v3.4）
 
@@ -219,8 +233,9 @@ CioData/
 ├── config.py            # 配置中心 + 四段固定提示词（意图/兜底，中英各一）
 ├── settings.py          # settings.json 持久化
 ├── session.py           # 会话快照校验 / 数据源探测 / 重新读取
+├── project.py           # .cioproj 项目存档：zip(data.csv + layout.json + meta.json)，不依赖 UI
 ├── semantic_layer.py    # YAML 加载 / 意图校验 / 确定性 SQL 编译
-├── i18n.py              # 中英文界面字符串（361 键全量配对）
+├── i18n.py              # 中英文界面字符串（381 键全量配对）
 ├── data_loader.py       # Excel/CSV/Databricks 加载
 ├── sql_engine.py        # SQLite 内存引擎 + 只读校验 + 超时保护
 ├── charting.py          # 图表引擎：列类型画像 / 智能选图 / 生成 Figure
@@ -229,7 +244,7 @@ CioData/
 ├── llm_client.py        # OpenAI 兼容客户端 + Ollama 模型扫描
 ├── ui/                  # CustomTkinter 界面
 │   ├── app.py           # 主窗口编排（双页面切换、语言切换重建、会话恢复、窗口图标）
-│   ├── sidebar.py       # 左侧配置区
+│   ├── sidebar.py       # 左侧配置区（项目 / 数据源 / 显示字段 / AI 模型）
 │   ├── workspace.py     # SQL 编辑器 + 结果表格
 │   ├── dashboard_page.py    # 展示页：16:9 画布 + 虚线网格 + 拖拽缩放 + 组件托管
 │   ├── dashboard_dialogs.py # 展示页配置框：图表 / 透视表 / 数值 / 多选（含实时预览与配色）
@@ -241,7 +256,7 @@ CioData/
 │   ├── sql_editor.py    # 行号 + 高亮编辑器
 │   ├── data_table.py    # 分页排序表格
 │   └── ...
-├── selfcheck.py         # 自检（293 项）
+├── selfcheck.py         # 自检（377 项）
 ├── generate_sample.py   # 中文示例数据生成
 ├── generate_sample_en.py# 英文示例数据生成
 ├── assets/              # 图标（icon.png / icon.ico）

@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-左侧栏：数据源 / 显示字段 / AI 模型 三个配置区。
+左侧栏：项目 / 数据源 / 显示字段 / AI 模型 四个配置区。
 业务口径已迁移到 YAML 语义层，提示词固化在 config.py。
 所有配置变更实时写入 settings.json；所有文案走 i18n。
 """
@@ -26,6 +26,8 @@ class Sidebar(ctk.CTkFrame):
           on_columns_changed(visible_cols)
           on_test_llm(llm_cfg)
           on_backend_changed(backend)      后端切换（切到 ollama 自动触发本地模型扫描）
+          on_project_save()                项目另存为
+          on_project_load()                加载项目
         """
         super().__init__(master, fg_color=T.BG, width=T.SIDEBAR_W, corner_radius=0, **kw)
         self._fonts = FontsHolder.get()
@@ -43,14 +45,42 @@ class Sidebar(ctk.CTkFrame):
         scroll.pack(fill="both", expand=True)
         self._scroll = scroll
 
+        self._build_project(scroll)
         self._build_data_source(scroll)
         self._build_columns(scroll)
         self._build_llm(scroll)
 
+    # ==================== 项目 ====================
+    def _build_project(self, parent):
+        """项目存档：把当前数据 + 展示页图表整个打包/还原（逻辑见 project.py）。"""
+        card = Card(parent, title=i18n.t("sidebar.project"))
+        card.pack(fill="x", padx=10, pady=(10, 8))
+
+        GhostButton(card.body, text=i18n.t("project.save_as"),
+                    command=self._project_save, height=30).pack(fill="x")
+        GhostButton(card.body, text=i18n.t("project.load"),
+                    command=self._project_load, height=30).pack(fill="x", pady=(6, 0))
+        self.project_label = ctk.CTkLabel(
+            card.body, text=i18n.t("project.none"), font=self._fonts.tiny,
+            text_color=T.TEXT_3, anchor="w", wraplength=180, justify="left")
+        self.project_label.pack(fill="x", pady=(6, 0))
+
+    def _project_save(self):
+        if self._cb.get("on_project_save"):
+            self._cb["on_project_save"]()
+
+    def _project_load(self):
+        if self._cb.get("on_project_load"):
+            self._cb["on_project_load"]()
+
+    def set_project_name(self, name, ok=True):
+        self.project_label.configure(text=name or i18n.t("project.none"),
+                                     text_color=T.TEXT_2 if ok else T.ERROR)
+
     # ==================== 数据源 ====================
     def _build_data_source(self, parent):
         card = Card(parent, title=i18n.t("sidebar.data_source"))
-        card.pack(fill="x", padx=10, pady=(10, 8))
+        card.pack(fill="x", padx=10, pady=(0, 8))
 
         self.src_tabs = ctk.CTkSegmentedButton(
             card.body, values=[i18n.t("src.tab_file"), i18n.t("src.tab_db")],

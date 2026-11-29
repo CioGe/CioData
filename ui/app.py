@@ -24,6 +24,7 @@ from .sql_snippets import SqlSnippetsPanel
 import config
 import i18n
 import session
+import project
 import semantic_layer
 from settings import Settings
 from data_loader import load_excel, load_csv, load_from_databricks, list_excel_sheets
@@ -33,6 +34,21 @@ from llm_client import LLMClient, list_ollama_models
 
 _PROJECT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SAMPLE_FILE = os.path.join(_PROJECT_DIR, "示例销售数据.xlsx")
+
+
+def _project_reason(err):
+    """project.ProjectError → 一句能直接上屏的原因。
+
+    后台线程里翻好再交给 TaskFailed，主线程的 on_error 只负责加一层
+    「保存失败：/ 加载失败：」，避免同一句话被包两遍。
+    """
+    code = getattr(err, "code", "")
+    detail = str(getattr(err, "detail", "") or "")
+    if code == "save_failed":
+        return detail or str(err)
+    if code:
+        return i18n.t("project." + code, err=detail)
+    return str(err)
 
 # 必须赶在建任何窗口之前装上：customtkinter 会在窗口创建 200ms 后
 # 抢着贴自己的蓝色方块图标，晚一步就贴回去了。
@@ -93,6 +109,7 @@ class App(ctk.CTk):
         self.semantic_name = ""        # 当前语义层显示名
         self.run_logs = []             # Run Log：仅内存，关闭即清空
         self._chat_tab = "chat"        # 语言重建时保留 Tab 状态
+        self._project_path = ""        # 当前项目文件（另存为时用来预填文件名）
         self._restore_semantic()
 
         # ---------- 会话恢复 ----------
@@ -194,6 +211,8 @@ class App(ctk.CTk):
             "on_columns_changed": self._on_columns_changed,
             "on_test_llm": self._test_llm,
             "on_backend_changed": self._on_backend_changed,
+            "on_project_save": self._project_save,
+            "on_project_load": self._project_load,
         })
         self.sidebar.grid(row=0, column=0, sticky="nsew")
         # 字段区推迟到窗口完成映射后再构建（pack 后同步创建时 Tk 尚未映射，
@@ -372,6 +391,8 @@ class App(ctk.CTk):
         if hasattr(self, "chat"):
             self.chat.set_tab(chat_tab)
             self.chat.refresh_logs(self.run_logs)
+        if self._project_path:
+            self.sidebar.set_project_name(os.path.basename(self._project_path))
         if self._last_status:
             self._set_status(self._last_status)
 
@@ -615,6 +636,224 @@ class App(ctk.CTk):
             self.workspace.show_msg(err, "error")
 
         self.tasks.run(i18n.t("task.export"), work, on_success=on_success, on_error=on_error)
+
+    # ==================== 项目存档 ====================
+    # 「项目」= 一个自包含的 .cioproj（zip：meta.json + layout.json + data.csv）。
+    # 和会话快照的分工：会话只记引用，项目把数据本体也装进去，换机器也能开。
+    def _project_dir(self):
+        """对话框默认落在上次用过的文件夹；没有就退到「文档」，再退到家目录。"""
+        d = str(self.settings.get("project_dir", "") or "")
+        if d and os.path.isdir(d):
+            return d
+        docs = os.path.join(os.path.expanduser("~"), "Documents")
+        return docs if os.path.isdir(docs) else os.path.expanduser("~")
+
+    def _remember_project_dir(self, path):
+        folder = os.path.dirname(os.path.abspath(path))
+        if folder:
+            self.settings.set("project_dir", folder)
+            self.settings.save()
+
+    def _project_save(self):
+        if self.loaded_df is None:
+            msg = i18n.t("project.need_data")
+            self.workspace.show_msg(msg, "warn")
+            self._set_status(msg)
+            return
+        if self.tasks.busy:
+            self._set_status(i18n.t("msg.wait_task"))
+            return
+        path = filedialog.asksaveasfilename(
+            title=i18n.t("project.save_title"),
+            defaultextension=project.EXT,
+            initialfile=project.suggest_name(self.source_name, self._project_path),
+            initialdir=self._project_dir(),
+            filetypes=[(i18n.t("project.filetype"), "*" + project.EXT)],
+        )
+        if not path:
+            return
+        if not path.lower().endswith(project.EXT):
+            path += project.EXT
+
+        # 界面状态在**主线程**先快照好，后台线程只碰数据，不读任何 Tk 控件
+        layout = self._dashboard_layout or {}
+        if getattr(self, "dashboard", None) is not None:
+            try:
+                layout = self.dashboard.get_layout()
+            except Exception:
+                pass
+        try:
+            sql = self.workspace.get_sql()
+        except Exception:
+            sql = ""
+        try:
+            cols = [str(c) for c in self.sidebar.get_visible_columns()]
+        except Exception:
+            cols = []
+        try:
+            page, page_size = int(self.workspace.table.page), int(self.workspace.table.page_size)
+        except Exception:
+            page, page_size = 1, self.settings.get("page_size", config.DEFAULT_PAGE_SIZE)
+
+        ctx = project.collect(
+            self.loaded_df,
+            source=self._session_source,
+            source_name=self.source_name,
+            sql=sql,
+            result_sql=self._result_sql,
+            visible_columns=cols,
+            page=page,
+            page_size=page_size,
+            layout=layout,
+            language=i18n.current(),
+            theme=str(self.settings.get("theme", "light")),
+            semantic_path=self.semantic_path,
+            semantic_name=self.semantic_name,
+            page_name=self.page,
+        )
+
+        def work():
+            try:
+                return project.save(path, ctx)
+            except project.ProjectError as e:
+                raise TaskFailed(_project_reason(e))
+
+        def on_success(_ok):
+            self._project_path = path
+            self._remember_project_dir(path)
+            name = os.path.basename(path)
+            self.sidebar.set_project_name(name)
+            msg = i18n.t("project.saved", name=name)
+            self.workspace.show_msg(msg, "ok")
+            self._set_status(msg)
+
+        def on_error(err):
+            msg = i18n.t("project.save_failed", err=err)
+            self.workspace.show_msg(msg, "error")
+            self._set_status(msg)
+
+        self.tasks.run(i18n.t("task.project_save"), work, on_success=on_success,
+                       on_error=on_error,
+                       on_start=lambda: self._set_task(i18n.t("task.project_save")),
+                       on_finish=lambda: self._set_task(""))
+
+    def _project_load(self):
+        if self.tasks.busy:
+            self._set_status(i18n.t("msg.wait_task"))
+            return
+        path = filedialog.askopenfilename(
+            title=i18n.t("project.load_title"),
+            initialdir=self._project_dir(),
+            filetypes=[(i18n.t("project.filetype"), "*" + project.EXT),
+                       ("All files", "*.*")],
+        )
+        if not path:
+            return
+
+        def work():
+            try:
+                data = project.load(path)
+            except project.ProjectError as e:
+                raise TaskFailed(_project_reason(e))
+            df = data["df"]
+            # 结果表不在文件里，靠上次那条 SQL 重算 —— 数据与视图就不会对不上
+            result, replay_err = df, ""
+            rsql = str(data["meta"].get("result_sql") or "")
+            if rsql:
+                try:
+                    res, rerr = execute_sql(df, rsql)
+                except Exception as e:
+                    res, rerr = None, str(e)
+                if rerr or res is None:
+                    replay_err = str(rerr or "sql")
+                else:
+                    result = res
+            return data, result, replay_err
+
+        def on_success(packed):
+            self._apply_project(path, packed)
+
+        def on_error(err):
+            msg = i18n.t("project.load_failed", err=err)
+            self.workspace.show_msg(msg, "error")
+            self._set_status(msg)
+
+        self.tasks.run(i18n.t("task.project_load"), work, on_success=on_success,
+                       on_error=on_error,
+                       on_start=lambda: self._set_task(i18n.t("task.project_load")),
+                       on_finish=lambda: self._set_task(""))
+
+    def _apply_project(self, path, packed):
+        """把读出来的项目装回界面。全在主线程，顺序不能乱：先状态，后控件。"""
+        data, result, replay_err = packed
+        meta = data.get("meta") or {}
+        layout = data.get("layout") or {}
+        df = data["df"]
+        name = os.path.basename(path)
+
+        self.loaded_df = df.copy()
+        self.result_df = (result if result is not None else df).copy()
+        self.source_name = str(meta.get("source_name") or name)
+        # 源文件还在就记下引用（下次重启能接着用）；不在了就清掉，别指向空气
+        src = meta.get("source")
+        code, _p = session.source_status(src)
+        self._session_source = src if code == "ok" else None
+        self._result_sql = "" if replay_err else str(meta.get("result_sql") or "")
+
+        cols = list(self.result_df.columns)
+        vis = [c for c in (meta.get("visible_columns") or []) if c in cols]
+        # set_columns 会连带刷新工作区与展示页，所以放在设置数据之后
+        self.sidebar.set_columns(cols, checked=vis or None)
+
+        ps = int(meta.get("page_size") or self.settings.get(
+            "page_size", config.DEFAULT_PAGE_SIZE))
+        view = apply_column_visibility(self.result_df, self.sidebar.get_visible_columns())
+        self.workspace.set_data(view, page_size=ps)
+        self.workspace.set_sql(meta.get("sql") or config.DEFAULT_SQL)
+        self.sidebar.set_source_status(
+            i18n.t("src.loaded", name=self.source_name,
+                   rows=f"{len(self.loaded_df):,}", cols=len(self.loaded_df.columns)))
+        self._show_source_chip(i18n.t("titlebar.source", name=self.source_name))
+
+        # 展示页：先换布局再喂数据，否则图表会拿旧数据先画一遍
+        self._dashboard_layout = layout
+        if getattr(self, "dashboard", None) is not None:
+            try:
+                self.dashboard.load_layout(layout)
+                self.dashboard.set_data(view)
+            except Exception:
+                pass
+
+        try:
+            tbl = self.workspace.table
+            tbl.page = int(meta.get("page") or 1)
+            tbl.refresh()
+        except Exception:
+            pass
+        self._last_checked = self.sidebar.get_visible_columns()
+
+        # 换项目 = 换上下文：上一个项目的对话/日志留着只会误导模型
+        self.chat_history = []
+        self.run_logs.clear()
+        try:
+            self.chat.reset()
+            self.chat.refresh_logs([])
+        except Exception:
+            pass
+
+        self._project_path = path
+        self._remember_project_dir(path)
+        self.sidebar.set_project_name(name)
+
+        want = str(meta.get("page_name") or "data")
+        if want in ("data", "dashboard") and want != self.page:
+            self.page = want
+            self._apply_page()
+
+        msg = i18n.t("project.loaded_partial" if replay_err else "project.loaded",
+                     name=name)
+        self.workspace.show_msg(msg, "warn" if replay_err else "ok")
+        self._set_status(msg)
 
     # ==================== 图表 ====================
     # 数据处理页不再提供「一键出图」入口：图表统一在数据展示页插入，

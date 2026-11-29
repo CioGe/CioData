@@ -1402,6 +1402,167 @@ def main():
             except Exception:
                 pass
 
+    # ---------- 16. 项目存档 ----------
+    print("\n[16] 项目存档（.cioproj 打包 / 还原）")
+    import project as _pj
+    import zipfile as _zf
+    import shutil as _sh6
+
+    _pdir = tempfile.mkdtemp(prefix="_ciodata_proj_")
+    try:
+        _pdf = pd.DataFrame({
+            "城市": ["上海", "北京", "广州"],
+            "销售额": [700, 400, 600],
+            "单价": [12.5, None, 3.25],
+            "日期": pd.to_datetime(["2026-01-01", "2026-02-02", "2026-03-03"]),
+        })
+        _lay = _db.sanitize_layout({"tiles": [
+            _db.make_tile(_db.TILE_CHART,
+                          {"ctype": "bar", "axis": "城市",
+                           "values": [{"column": "销售额", "agg": "sum"}],
+                           "label": "图表1"}, 0, 0, 20, 9)]})
+        _ctx = _pj.collect(
+            _pdf,
+            source={"kind": "file", "path": "/nowhere/x.xlsx", "sheet": None,
+                    "limit": 0, "name": "x.xlsx"},
+            source_name="x.xlsx", sql="SELECT * FROM df",
+            result_sql="SELECT 城市, 销售额 FROM df WHERE 销售额 > 500",
+            visible_columns=["城市", "销售额"], page=3, page_size=50,
+            layout=_lay, language="zh", theme="dark",
+            semantic_name="demo", page_name="dashboard")
+        _pp = os.path.join(_pdir, "demo.cioproj")
+        check("能保存项目文件", _pj.save(_pp, _ctx) is True and os.path.getsize(_pp) > 0)
+        check("项目是标准 zip（能解压查看）", _zf.is_zipfile(_pp))
+        with _zf.ZipFile(_pp) as _z:
+            _names = set(_z.namelist())
+        check("包内 meta/布局/数据 三件齐全",
+              {_pj._META, _pj._LAYOUT, _pj._DATA} <= _names, _names)
+        check("保存后不留临时文件",
+              not [f for f in os.listdir(_pdir) if f.endswith(".tmp")],
+              os.listdir(_pdir))
+
+        _got = _pj.load(_pp)
+        _m2, _d2 = _got["meta"], _got["df"]
+        check("行数与列名原样回来",
+              len(_d2) == 3 and list(_d2.columns) == list(_pdf.columns),
+              list(_d2.columns))
+        check("整数列还原成整数（没变浮点）",
+              str(_d2["销售额"].dtype) == "int64", dict(_d2.dtypes.astype(str)))
+        check("浮点列保留缺失值", int(_d2["单价"].isna().sum()) == 1)
+        check("日期列还原成时间类型", str(_d2["日期"].dtype).startswith("datetime64"),
+              str(_d2["日期"].dtype))
+        check("文本列内容不变", list(_d2["城市"]) == ["上海", "北京", "广州"])
+        check("数值精确（不是被四舍五入）",
+              list(_d2["销售额"]) == [700, 400, 600] and _d2["单价"][0] == 12.5)
+        check("展示页布局跟着项目走",
+              len(_got["layout"].get("tiles", [])) == 1
+              and _got["layout"]["tiles"][0]["spec"]["label"] == "图表1")
+        check("SQL / 勾选列 / 页码都在",
+              _m2["sql"] == "SELECT * FROM df"
+              and _m2["visible_columns"] == ["城市", "销售额"]
+              and _m2["page"] == 3 and _m2["page_size"] == 50)
+        check("数据源引用也存了（重启能接上）",
+              (_m2["source"] or {}).get("path") == "/nowhere/x.xlsx")
+        check("记住停在哪个页面", _m2["page_name"] == "dashboard")
+        check("一行摘要可读", "3 行" in _pj.describe(_m2), _pj.describe(_m2))
+        check("默认文件名带扩展名",
+              _pj.suggest_name("销售数据.xlsx", "") == "销售数据.cioproj",
+              _pj.suggest_name("销售数据.xlsx", ""))
+        check("默认文件名滤掉非法字符",
+              _pj.suggest_name("a/b:c", "") == "abc.cioproj",
+              _pj.suggest_name("a/b:c", ""))
+
+        # 结果表不存，靠上次那条 SQL 在还原出的数据上重跑 —— 视图才不会和数据对不上
+        _res2, _err2 = execute_sql(_d2, _m2["result_sql"])
+        check("项目里的 SQL 能在还原数据上重跑",
+              not _err2 and _res2 is not None and len(_res2) == 2, _err2)
+
+        # 坏文件必须给明确原因，绝不半途而废
+        _bad = os.path.join(_pdir, "bad.cioproj")
+        with open(_bad, "wb") as _f:
+            _f.write(b"not a zip at all")
+        for _f2, _code in ((_bad, "bad_file"),
+                           (os.path.join(_pdir, "nope.cioproj"), "not_found")):
+            try:
+                _pj.load(_f2)
+                check("坏文件报 %s" % _code, False, "没有报错")
+            except _pj.ProjectError as _e:
+                check("坏文件报 %s" % _code, _e.code == _code, _e.code)
+        _half = os.path.join(_pdir, "half.cioproj")
+        with _zf.ZipFile(_half, "w") as _z:
+            _z.writestr(_pj._META, json.dumps({"magic": _pj.MAGIC, "v": 1}))
+        try:
+            _pj.load(_half)
+            check("缺数据的项目报 bad_data", False, "没有报错")
+        except _pj.ProjectError as _e:
+            check("缺数据的项目报 bad_data", _e.code == "bad_data", _e.code)
+        _new = os.path.join(_pdir, "new.cioproj")
+        with _zf.ZipFile(_new, "w") as _z:
+            _z.writestr(_pj._META, json.dumps({"magic": _pj.MAGIC, "v": 99}))
+        try:
+            _pj.load(_new)
+            check("更高版本要拦住", False, "没有报错")
+        except _pj.ProjectError as _e:
+            check("更高版本要拦住", _e.code == "newer", _e.code)
+        try:
+            _pj.save(os.path.join(_pdir, "x.cioproj"), {"df": None})
+            check("没有数据不给存", False, "没有报错")
+        except _pj.ProjectError as _e:
+            check("没有数据不给存", _e.code == "need_data", _e.code)
+
+        # 真实规模：2 万行中文列，往返不能丢行、不能串列
+        _big = pd.DataFrame({"编号": range(20000),
+                             "名称": ["城市%d" % i for i in range(20000)],
+                             "金额": [i * 1.5 for i in range(20000)]})
+        _bp = os.path.join(_pdir, "big.cioproj")
+        _pj.save(_bp, _pj.collect(_big, source_name="big"))
+        _bg = _pj.load(_bp)["df"]
+        check("2 万行中文数据往返无损",
+              len(_bg) == 20000 and list(_bg["金额"][:3]) == [0.0, 1.5, 3.0]
+              and _bg["名称"][0] == "城市0" and str(_bg["编号"].dtype) == "int64",
+              (len(_bg), list(_bg["金额"][:3])))
+    finally:
+        _sh6.rmtree(_pdir, ignore_errors=True)
+
+    # 侧栏入口与接线（源码级断言；界面行为交给 Tk 冒烟）
+    _sb_src = open(os.path.join(_PROJECT, "ui", "sidebar.py"), encoding="utf-8").read()
+    check("侧栏有「项目」卡片",
+          '"sidebar.project"' in _sb_src and "def _build_project" in _sb_src)
+    check("项目卡片排在数据源上面",
+          0 <= _sb_src.find("self._build_project(scroll)")
+          < _sb_src.find("self._build_data_source(scroll)"))
+    check("两个按钮都接出去了",
+          "on_project_save" in _sb_src and "on_project_load" in _sb_src)
+
+    _app2 = open(os.path.join(_PROJECT, "ui", "app.py"), encoding="utf-8").read()
+    check("App 注入项目回调",
+          '"on_project_save": self._project_save' in _app2
+          and '"on_project_load": self._project_load' in _app2)
+    check("另存为弹系统保存框",
+          "asksaveasfilename" in _app2.split("def _project_save")[1][:1200])
+    check("加载弹系统打开框",
+          "askopenfilename" in _app2.split("def _project_load")[1][:1200])
+    check("存/取都走后台任务槽",
+          _app2.count("task.project_save") >= 1
+          and _app2.count("task.project_load") >= 1)
+    check("加载后恢复展示页布局",
+          "load_layout(layout)" in _app2.split("def _apply_project")[1][:2000])
+
+    _pk = ("sidebar.project", "project.save_as", "project.load", "project.none",
+           "project.saved", "project.loaded", "project.loaded_partial",
+           "project.save_failed", "project.load_failed", "project.not_found",
+           "project.bad_file", "project.bad_data", "project.newer",
+           "project.empty", "project.need_data", "project.save_title",
+           "project.load_title", "project.filetype",
+           "task.project_save", "task.project_load")
+    _pmiss = [k for k in _pk if k not in zh_keys or k not in en_keys]
+    check("项目相关文案 i18n 齐全", not _pmiss, _pmiss)
+    _codes = ("need_data", "save_failed", "bad_file", "bad_data", "not_found",
+              "newer", "empty")
+    check("ProjectError 的 code 都有对应文案",
+          not [c for c in _codes if ("project." + c) not in zh_keys],
+          [c for c in _codes if ("project." + c) not in zh_keys])
+
     print("\n" + "=" * 56)
     if _FAIL == 0:
         print(f"ALL PASSED ✅  ({_PASS} 项通过)")

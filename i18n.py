@@ -23,9 +23,29 @@ _STRINGS = {
         "titlebar.lang_btn": "EN",
 
         # ==================== 侧栏 · 分区 ====================
+        "sidebar.project": "💾 项目",
         "sidebar.data_source": "📁 数据源",
         "sidebar.fields": "👁️ 显示字段",
         "sidebar.ai_model": "🤖 AI 模型",
+
+        # ==================== 项目存档（project.py） ====================
+        "project.save_as": "项目另存为...",
+        "project.load": "加载项目...",
+        "project.none": "当前未保存为项目",
+        "project.saved": "项目已保存：{name}",
+        "project.loaded": "项目已加载：{name}",
+        "project.loaded_partial": "项目已加载：{name}（上次的 SQL 结果未能还原，已回到原始数据）",
+        "project.save_failed": "项目保存失败：{err}",
+        "project.load_failed": "项目加载失败：{err}",
+        "project.not_found": "项目文件不存在",
+        "project.bad_file": "这不是有效的项目文件",
+        "project.bad_data": "项目文件里的数据已损坏",
+        "project.newer": "项目文件由更新版本的 CioData 创建，请升级后再打开",
+        "project.empty": "项目文件里没有数据",
+        "project.need_data": "先加载数据，再保存项目",
+        "project.save_title": "项目另存为",
+        "project.load_title": "打开项目",
+        "project.filetype": "CioData 项目 (*.cioproj)",
         "src.tab_file": "文件",
         "src.tab_db": "Databricks",
         "src.pick_file": "选择 Excel / CSV 文件...",
@@ -168,6 +188,8 @@ _STRINGS = {
         "task.reading": "读取结构...",
         "task.test": "测试连接...",
         "task.restore": "恢复上次会话...",
+        "task.project_save": "保存项目...",
+        "task.project_load": "加载项目...",
 
         # ==================== 会话恢复 ====================
         "session.restored": "已恢复上次会话：{name} · 数据、SQL、字段勾选与页码已还原",
@@ -426,9 +448,30 @@ _STRINGS = {
         "titlebar.lang_btn": "中文",
 
         # Sidebar sections
+        "sidebar.project": "💾 Project",
         "sidebar.data_source": "📁 Data Source",
         "sidebar.fields": "👁️ Visible Fields",
         "sidebar.ai_model": "🤖 AI Model",
+
+        # Project archive (project.py)
+        "project.save_as": "Save Project As...",
+        "project.load": "Open Project...",
+        "project.none": "Not saved as a project",
+        "project.saved": "Project saved: {name}",
+        "project.loaded": "Project opened: {name}",
+        "project.loaded_partial": "Project opened: {name} (last SQL result could not be "
+                                  "restored, showing the raw data)",
+        "project.save_failed": "Could not save the project: {err}",
+        "project.load_failed": "Could not open the project: {err}",
+        "project.not_found": "Project file not found",
+        "project.bad_file": "This is not a valid project file",
+        "project.bad_data": "The data inside the project file is damaged",
+        "project.newer": "This project was created by a newer CioData, please upgrade",
+        "project.empty": "The project file contains no data",
+        "project.need_data": "Load some data first, then save a project",
+        "project.save_title": "Save Project As",
+        "project.load_title": "Open Project",
+        "project.filetype": "CioData project (*.cioproj)",
         "src.tab_file": "File",
         "src.tab_db": "Databricks",
         "src.pick_file": "Choose Excel / CSV file...",
@@ -571,6 +614,8 @@ _STRINGS = {
         "task.reading": "Reading structure...",
         "task.test": "Testing connection...",
         "task.restore": "Restoring last session...",
+        "task.project_save": "Saving project...",
+        "task.project_load": "Opening project...",
 
         # Session restore
         "session.restored": "Last session restored: {name} — data, SQL, columns and page kept",
