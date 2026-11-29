@@ -10,7 +10,8 @@ import tkinter.filedialog as filedialog
 import customtkinter as ctk
 
 from . import theme as T
-from .widgets import FontsHolder, Card, PrimaryButton, GhostButton, SubtleButton
+from .widgets import (FontsHolder, Card, PrimaryButton, GhostButton, SubtleButton,
+                      SegmentedButton)
 import config
 import i18n
 
@@ -82,11 +83,9 @@ class Sidebar(ctk.CTkFrame):
         card = Card(parent, title=i18n.t("sidebar.data_source"))
         card.pack(fill="x", padx=10, pady=(0, 8))
 
-        self.src_tabs = ctk.CTkSegmentedButton(
+        self.src_tabs = SegmentedButton(
             card.body, values=[i18n.t("src.tab_file"), i18n.t("src.tab_db")],
             command=self._on_src_tab, height=28,
-            fg_color=T.SURFACE_2, selected_color=T.ACCENT,
-            selected_hover_color=T.ACCENT_HOVER, text_color=T.TEXT_2,
             font=self._fonts.small,
         )
         self.src_tabs.set(i18n.t("src.tab_file"))

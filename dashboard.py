@@ -478,12 +478,17 @@ def _cell_text(v, lang="zh"):
     return str(v)
 
 
+def total_label(lang="zh"):
+    """总计行的标签。dash_ai 的事实清单认 TOTAL / 总计 / 合计 三种写法，改这里要同步。"""
+    return "TOTAL" if lang == "en" else "总计"
+
+
 def _total_row(head_labels, d, values, lang):
-    """总计行：第一格 TOTAL，其余行字段列留空，后面接各度量的总计。
+    """总计行：第一格 TOTAL / 总计，其余行字段列留空，后面接各度量的总计。
 
     返回 (显示单元格, 原始数值)；两者一一对应，AI 解读要用数值那份。
     """
-    cells = ["TOTAL"] + [""] * max(0, len(head_labels) - 1)
+    cells = [total_label(lang)] + [""] * max(0, len(head_labels) - 1)
     nums = []
     for v in values:
         x = _agg_one(d[v["column"]], v.get("agg", "sum"))
@@ -611,7 +616,7 @@ def chart_series(df, spec, lang="zh", max_categories=60, max_series=24):
     if axis:
         x_labels = list(dict.fromkeys(d[axis].tolist()))
     else:
-        x_labels = ["TOTAL"]
+        x_labels = [total_label(lang)]
 
     # ---------- 组装系列 ----------
     series = []

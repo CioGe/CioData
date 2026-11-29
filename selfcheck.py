@@ -786,11 +786,16 @@ def main():
     _pv = _db.pivot_frame(ddf, {"rows": ["城市"],
                                 "values": [{"column": "销售额", "agg": "sum"}]})
     check("透视行列名", _pv["columns"] == ["城市", "销售额(sum)"], _pv["columns"])
-    check("透视行数 = 3 组 + TOTAL", len(_pv["rows"]) == 4, _pv["rows"])
-    check("透视含 TOTAL 行", _pv["rows"][-1][0] == "TOTAL", _pv["rows"][-1])
+    check("透视行数 = 3 组 + 总计", len(_pv["rows"]) == 4, _pv["rows"])
+    check("透视含总计行（中文界面）", _pv["rows"][-1][0] == "总计", _pv["rows"][-1])
     _pvmap = {r[0]: r[1] for r in _pv["rows"][:-1]}
     check("分组值正确", _pvmap == {"北京": "400", "上海": "700", "广州": "400"}, _pvmap)
-    check("TOTAL 值正确", _pv["rows"][-1][1] == "1,500", _pv["rows"][-1])
+    check("总计值正确", _pv["rows"][-1][1] == "1,500", _pv["rows"][-1])
+    _pve = _db.pivot_frame(ddf, {"rows": ["城市"],
+                                 "values": [{"column": "销售额", "agg": "sum"}]},
+                           lang="en")
+    check("透视总计行随语言切换（英文 TOTAL）",
+          _pve["rows"][-1][0] == "TOTAL", _pve["rows"][-1])
 
     _pvx = _db.pivot_frame(ddf, {"rows": ["城市"], "cols": "渠道",
                                  "values": [{"column": "销售额", "agg": "sum"}]})

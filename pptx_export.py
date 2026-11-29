@@ -393,7 +393,8 @@ def _add_pivot(slide, tile, df, lang, left, top, width, height):
 
     # 数据行
     for ri, row in enumerate(rows, start=1):
-        is_total = bool(row) and str(row[0]).upper() == "TOTAL"
+        # 总计行：中英文标签都算（dashboard.total_label 决定第一格写什么）
+        is_total = bool(row) and str(row[0]).strip().upper() in ("TOTAL", "总计", "合计")
         for ci in range(len(cols)):
             cell = table.cell(ri, ci)
             cell.fill.solid()

@@ -122,6 +122,39 @@ class SubtleButton(ctk.CTkButton):
         )
 
 
+class SegmentedButton(ctk.CTkSegmentedButton):
+    """分段按钮：选中项文字用 ON_ACCENT，未选中用次文字色。
+
+    CTk 原生只有一个 text_color，选中态的底是深色 ACCENT 时，
+    次文字色糊在靛蓝上几乎读不出来（"File / Chat" 这类标签会变成一块色块）。
+    这里在 set() 之后按当前选中项重新上色，其余行为与原生一致。
+    """
+
+    def __init__(self, master, values, command=None, height=28, **kw):
+        kw.setdefault("fg_color", T.SURFACE_2)
+        kw.setdefault("selected_color", T.ACCENT)
+        kw.setdefault("selected_hover_color", T.ACCENT_HOVER)
+        kw.setdefault("text_color", T.TEXT_2)
+        self._idle_text = kw.get("text_color")
+        super().__init__(master, values=values, command=command, height=height, **kw)
+        self._paint_selected()
+
+    def set(self, value="", *args, **kwargs):
+        super().set(value, *args, **kwargs)
+        self._paint_selected()
+
+    def _paint_selected(self):
+        try:
+            cur = self.get()
+        except Exception:
+            return
+        for val, btn in getattr(self, "_buttons_dict", {}).items():
+            try:
+                btn.configure(text_color=T.ON_ACCENT if val == cur else self._idle_text)
+            except Exception:
+                pass
+
+
 class HLine(ctk.CTkFrame):
     def __init__(self, master, **kw):
         super().__init__(master, height=1, fg_color=T.BORDER, **kw)

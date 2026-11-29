@@ -14,7 +14,7 @@ AI 面板：顶部「对话 / 日志」Tab + 语义层入口 + 聊天气泡 + SQ
 import customtkinter as ctk
 
 from . import theme as T
-from .widgets import FontsHolder, PrimaryButton, SubtleButton, HLine
+from .widgets import FontsHolder, PrimaryButton, SubtleButton, HLine, SegmentedButton
 from .run_log_view import RunLogView
 import i18n
 
@@ -60,11 +60,9 @@ class ChatPanel(ctk.CTkFrame):
         self.semantic_label.pack(side="left", padx=(6, 0))
 
         # ---------- Tab ----------
-        self.tab_bar = ctk.CTkSegmentedButton(
+        self.tab_bar = SegmentedButton(
             self, values=[i18n.t("log.tab.chat"), i18n.t("log.tab.run")],
             command=self._on_tab, height=26,
-            fg_color=T.SURFACE_2, selected_color=T.ACCENT,
-            selected_hover_color=T.ACCENT_HOVER, text_color=T.TEXT_2,
             font=self._fonts.small,
         )
         self.tab_bar.pack(fill="x", padx=14, pady=(2, 6))

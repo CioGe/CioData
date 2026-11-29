@@ -192,7 +192,7 @@ fallback). Databricks is built in for the portable build; source users run
 
 ## Verification
 
-- **398 self-checks pass** without opening a window (pure logic: pivot/aggregation, chart
+- **399 self-checks pass** without opening a window (pure logic: pivot/aggregation, chart
   series, dashboard layout, fact-sheet auditing, semantic compilation, project archive,
   session normalisation).
 - Windowed smoke tests cover tile drag/resize, selection affordances, the config dialogs,

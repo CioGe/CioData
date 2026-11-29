@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <img src="assets/screenshot.png" width="880" alt="CioData main window: data source panel, SQL editor, results table, snippet slots and AI chat"/>
+  <img src="assets/screenshot.png" width="880" alt="CioData main window: project card at the top of the sidebar, data source panel, SQL editor, results table, SQL snippet slots and AI assistant"/>
 </p>
 
 ---
@@ -40,7 +40,7 @@ git clone <your-fork-or-this-repo>
 cd CioData
 python launcher.py             # auto-creates .venv, installs deps (mirror fallback), then runs
 # or: double-click run.bat (Windows)
-python selfcheck.py            # core self-checks (398 items)
+python selfcheck.py            # core self-checks (399 items)
 ```
 
 `launcher.py` uses your **system Python** (3.9–3.12 recommended; 3.12 best for `customtkinter`), creates a local `.venv`, installs `requirements.txt` with mirror fallback, and starts the app.
@@ -96,6 +96,10 @@ Persisted in `settings.json` → `sql_snippets` / `sql_snippet_slots`; survives 
 > **v3.6**: tiles draw **no border by default** — click one to reveal the border plus the `✥` drag / `✕` delete / `◢` resize affordances. The chart dialog now shows a **live preview** where you can click a bar or slice to recolor it, and lets you set title alignment, title font/size and table font/size. PPT export loses the card borders and inherits those styles.
 
 The `📊 Dashboard` / `← Data` toggle at the top-left of the title bar is a single button: click it to switch between the two pages. The original page is now called the **Data page** (fetch the data); the new one is the **Dashboard** (look at it).
+
+<p align="center">
+  <img src="assets/screenshot_dashboard.png" width="880" alt="CioData dashboard page: four KPI cards, a bar chart, a pie chart, a pivot table and an AI-written text block on a 16:9 canvas"/>
+</p>
 
 **Switching never loses state.** Both pages stay alive in memory; switching only raises the one you want to see. Switch back and your SQL text, result table, column selections, page number and AI conversation are all exactly where you left them — and CioData remembers which page you were on, so a restart lands you back there.
 
@@ -256,10 +260,10 @@ CioData/
 │   ├── sql_editor.py    # line-numbered highlighted editor
 │   ├── data_table.py    # paginated sortable table
 │   └── ...
-├── selfcheck.py         # core self-checks (398 items)
+├── selfcheck.py         # core self-checks (399 items)
 ├── generate_sample.py   # Chinese sample-data generator
 ├── generate_sample_en.py# English sample-data generator
-├── assets/              # icon (icon.png / icon.ico)
+├── assets/              # icon + README screenshots (screenshot*.png)
 ├── run.bat              # source launcher (Windows)
 ├── run.sh               # source launcher (macOS / Linux)
 ├── semantic_layer.example.yaml # semantic layer skeleton (shipped)

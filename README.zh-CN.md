@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <img src="assets/screenshot.png" width="880" alt="CioData 主界面：数据源面板、SQL 编辑器、结果表格、SQL 槽位与 AI 对话"/>
+  <img src="assets/screenshot.zh.png" width="880" alt="CioData 主界面：侧栏顶部「💾 项目」卡片、数据源面板、SQL 编辑器、结果表格、SQL 槽位与 AI 助手"/>
 </p>
 
 ---
@@ -40,7 +40,7 @@ git clone <your-fork-or-this-repo>
 cd CioData
 python launcher.py             # 自动创建 .venv、装依赖（多镜像回退）后启动
 # 或直接双击 run.bat（Windows）
-python selfcheck.py            # 核心逻辑自检（398 项）
+python selfcheck.py            # 核心逻辑自检（399 项）
 ```
 
 `launcher.py` 使用**本机 Python**（推荐 3.12；3.9–3.12 均可，`customtkinter` 在 3.12 上最稳），自动创建本地 `.venv`、按 `requirements.txt` 安装依赖（清华/阿里/官方镜像自动回退），然后启动应用。
@@ -96,6 +96,10 @@ python selfcheck.py            # 核心逻辑自检（398 项）
 > **v3.6 增强**：卡片平时不带边框，点一下才出现边框与 `✥` 拖动 / `✕` 删除 / `◢` 缩放三个提示；图表配置框底部是真图实时预览，可点柱子或扇区单独上色，并可设标题位置（居左/居中/居右）、标题字体字号、表格内文字字体字号；导出 PPT 同步去掉边框、继承样式。
 
 主页面顶栏左侧的 `📊 数据展示页` / `← 数据处理页` 是同一个按钮，点一下就在两页之间来回切。原主页正式命名为**数据处理页**，负责「取数」；新页面负责「看数」。
+
+<p align="center">
+  <img src="assets/screenshot_dashboard.zh.png" width="880" alt="CioData 数据展示页：四张数值卡、柱状图、饼图、透视表与 AI 写好的文字块，铺在 16:9 画布上"/>
+</p>
 
 **切页不丢状态**：两页都常驻内存，切换只是把要显示的那层提到前面，不销毁也不重建。所以从展示页切回来，SQL 文本、执行结果、字段勾选、页码、AI 对话全都在原位；连当前停在哪一页都会记住，下次打开直接回到那一页。
 
@@ -257,10 +261,10 @@ CioData/
 │   ├── sql_editor.py    # 行号 + 高亮编辑器
 │   ├── data_table.py    # 分页排序表格
 │   └── ...
-├── selfcheck.py         # 自检（398 项）
+├── selfcheck.py         # 自检（399 项）
 ├── generate_sample.py   # 中文示例数据生成
 ├── generate_sample_en.py# 英文示例数据生成
-├── assets/              # 图标（icon.png / icon.ico）
+├── assets/              # 图标 + README 截图（screenshot*.png）
 ├── run.bat              # 源码版启动器（Windows）
 ├── run.sh               # 源码版启动器（macOS / Linux）
 ├── semantic_layer.example.yaml # 语义层骨架（随包发布）

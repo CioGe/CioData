@@ -46,8 +46,10 @@ class SqlEditor(ctk.CTkFrame):
         self._suppress = False
 
         # 行号槽（原生 tk.Text，避免 CTkTextbox 的自动滚动条干扰）
+        # height 必须显式给小值：tk.Text 默认 24 行，会把外层 Frame 撑到 ~330px，
+        # 直接盖掉下面自己的 height=120，结果编辑区虚高、结果表格只剩 5 行可见。
         self.gutter = tk.Text(
-            self, width=4, padx=8, pady=10, wrap="none",
+            self, width=4, height=5, padx=8, pady=10, wrap="none",
             bd=0, highlightthickness=0, relief="flat",
             state="disabled", takefocus=0, cursor="arrow",
             font=self._fonts.mono_sm,
