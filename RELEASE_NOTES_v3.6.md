@@ -46,7 +46,7 @@ on the page you left.
 | **+ Chart** | type, axis, legend, one or more measures with per-measure aggregation, filters, sort, top N |
 | **+ Table** | row fields (multi), column field, multiple measures × multiple aggregations, filters, totals on/off |
 | **+ KPI** | absolute number or percentage (`÷` between two independently configured sides), aggregation, filter |
-| **+ Text** | free text; `✨ AI write` drafts the caption from a tile's real numbers; own font size, always on top |
+| **+ Text** | free text; `✨ AI write` drafts the caption from a tile's real numbers; own font size, always on top; **Transparent** drops the card background entirely |
 
 - **Live preview + per-element colours** in the chart dialog: click a bar or a slice to
   recolour just that element; set title alignment, title font/size and table font/size.
@@ -167,7 +167,7 @@ switching and a Chinese/English toggle.
 
 ### 10. Interaction fixes (second pass)
 
-Four things that only show up in daily use:
+Six things that only show up in daily use:
 
 - **The chat input no longer vanishes on a small window.** At the 1100×680 minimum the
   input box used to be squeezed to a single pixel because Tk's `pack` hands out space in
@@ -197,6 +197,16 @@ Four things that only show up in daily use:
   ttk now runs on **clam** with the tree, its heading and both scrollbars styled
   explicitly: soft-black rows (`#24242C`, not pure black), white text, a slightly lighter
   header and matching scrollbars — light mode is unchanged.
+- **A text block can drop its background.** Tick **Transparent** in the text dialog and
+  the card disappears: the text floats over the chart and the bars, value labels and axis
+  ticks show through between the letters. Drag it by the text itself and drop it anywhere;
+  clicking a transparent gap passes straight through to the chart underneath, so it never
+  blocks your work. Selection handles become three solid squares (transparent pixels are
+  click-through by design, so a hollow frame could not be grabbed). Tk has no per-pixel
+  alpha for child widgets, so this is a separate colour-keyed window: it follows the main
+  window, re-colours with the theme, and steps aside for dialogs, page switches and
+  minimise. Never tick it and no window is created. PPT export already drew text without a
+  card, so the screen and the deck now match.
 
 ---
 
@@ -225,9 +235,9 @@ fallback). Databricks is built in for the portable build; source users run
 
 ## Verification
 
-- **452 self-checks pass** without opening a window (pure logic: pivot/aggregation, chart
-  series, default palettes, value labels, dashboard layout, fact-sheet auditing, semantic
-  compilation, project archive, session normalisation).
+- **478 self-checks pass** without opening a window (pure logic: pivot/aggregation, chart
+  series, default palettes, value labels, dashboard layout, transparent-text plumbing,
+  fact-sheet auditing, semantic compilation, project archive, session normalisation).
 - Windowed smoke tests cover tile drag/resize, selection affordances, the config dialogs,
   language switching (no duplicated UI), and the AI caption chain end to end.
 - The portable archive is repacked and verified (`testzip`) on every change.

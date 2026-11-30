@@ -40,7 +40,7 @@ git clone <your-fork-or-this-repo>
 cd CioData
 python launcher.py             # auto-creates .venv, installs deps (mirror fallback), then runs
 # or: double-click run.bat (Windows)
-python selfcheck.py            # core self-checks (452 items)
+python selfcheck.py            # core self-checks (478 items)
 ```
 
 `launcher.py` uses your **system Python** (3.9–3.12 recommended; 3.12 best for `customtkinter`), creates a local `.venv`, installs `requirements.txt` with mirror fallback, and starts the app.
@@ -112,7 +112,7 @@ The `📊 Dashboard` / `← Data` toggle at the top-left of the title bar is a s
 | `+ Chart` | Pick a type, then a PivotChart-style configurator: Axis / Legend / Value (each column with its own aggregation) / Filters / sort / Top N |
 | `+ Table` | A PivotTable-style configurator: row fields (multi-select) / column field / multiple measures with multiple aggregations / Filters / totals on or off |
 | `+ Value` | Absolute number or percentage (a `÷` between two independently configured sides); aggregation is sum / average / max / min / count, with an optional filter |
-| `+ Text` | A free text block (headline / takeaway / footnote); `✨ AI write` lets the model read a tile's real numbers and draft the caption; its own font size, and it always stays on top of the charts |
+| `+ Text` | A free text block (headline / takeaway / footnote); `✨ AI write` lets the model read a tile's real numbers and draft the caption; its own font size, and it always stays on top of the charts; with **Transparent** ticked the card background disappears entirely and the text floats over a chart, the bars showing through between the letters |
 
 **Every tile gets a default name on insert** (Chart 1 / Table 1 / KPI 1 / Text 1 …, auto-incrementing past duplicates) and it is saved with the layout in `settings.json`, so it survives a restart and is what the text block's "Based on:" dropdown shows. Double-click a tile to rename it; otherwise the default stays.
 
@@ -257,6 +257,7 @@ CioData/
 │   ├── dashboard_page.py    # dashboard: 16:9 canvas + dashed grid + drag/resize + tile host
 │   ├── dashboard_dialogs.py # dashboard dialogs: chart / pivot / value / multi-pick (live preview + colors)
 │   ├── dash_chart.py    # shared chart painter for tiles and preview (per-element colors, value labels)
+│   ├── text_overlay.py  # overlay for transparent text blocks (Toplevel + colour key, click-through)
 │   ├── appicon.py       # takes over the title-bar icon (drops customtkinter's logo)
 │   ├── chat_panel.py    # AI chat + semantic entry + chat/log tabs
 │   ├── run_log_view.py  # collapsible run-log cards (live refresh, keeps expansion)
@@ -264,7 +265,7 @@ CioData/
 │   ├── sql_editor.py    # line-numbered highlighted editor
 │   ├── data_table.py    # paginated sortable table
 │   └── ...
-├── selfcheck.py         # core self-checks (452 items)
+├── selfcheck.py         # core self-checks (478 items)
 ├── generate_sample.py   # Chinese sample-data generator
 ├── generate_sample_en.py# English sample-data generator
 ├── assets/              # icon + README screenshots (screenshot*.png)

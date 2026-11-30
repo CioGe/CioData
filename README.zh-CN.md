@@ -40,7 +40,7 @@ git clone <your-fork-or-this-repo>
 cd CioData
 python launcher.py             # 自动创建 .venv、装依赖（多镜像回退）后启动
 # 或直接双击 run.bat（Windows）
-python selfcheck.py            # 核心逻辑自检（452 项）
+python selfcheck.py            # 核心逻辑自检（478 项）
 ```
 
 `launcher.py` 使用**本机 Python**（推荐 3.12；3.9–3.12 均可，`customtkinter` 在 3.12 上最稳），自动创建本地 `.venv`、按 `requirements.txt` 安装依赖（清华/阿里/官方镜像自动回退），然后启动应用。
@@ -112,7 +112,7 @@ python selfcheck.py            # 核心逻辑自检（452 项）
 | `＋ 图表` | 选类型后弹出类 Excel 数据透视图的配置框：Axis / Legend / Value（每列可各选聚合方式）/ Filters / 排序 / Top N |
 | `＋ 表格` | 类 Excel 数据透视表的配置框：行字段（可多选）/ 列字段 / 多度量多聚合 / Filters / 是否显示总计 |
 | `＋ 数值` | 绝对数值或百分比（中间显示 `÷`，左右各自独立配置）；聚合支持求和 / 平均 / 最大 / 最小 / 计数，并可加筛选条件 |
-| `＋ 文字` | 自由文字块（标题 / 结论 / 注解），可点「✨ AI 生成」让模型读某张图表写解读；字体字号独立，永远压在图表上层 |
+| `＋ 文字` | 自由文字块（标题 / 结论 / 注解），可点「✨ AI 生成」让模型读某张图表写解读；字体字号独立，永远压在图表上层；勾上**底色透明**后卡片底色整块消失，文字直接浮在图表上方、字缝里能看见柱子 |
 
 **每个组件插入就带默认名字**（图表 1 / 表格 1 / 数值 1 / 文字 1…，重名自动跳号），随布局一起存进 `settings.json`，重启还在，也是文字块「AI 生成 · 基于：」下拉里显示的文本。双击组件可以改名，不改就一直用默认名。
 
@@ -244,7 +244,7 @@ CioData/
 ├── session.py           # 会话快照校验 / 数据源探测 / 重新读取
 ├── project.py           # .cioproj 项目存档：zip(data.csv + layout.json + meta.json)，不依赖 UI
 ├── semantic_layer.py    # YAML 加载 / 意图校验 / 确定性 SQL 编译
-├── i18n.py              # 中英文界面字符串（390 键全量配对）
+├── i18n.py              # 中英文界面字符串（391 键全量配对）
 ├── data_loader.py       # Excel/CSV/Databricks 加载
 ├── sql_engine.py        # SQLite 内存引擎 + 只读校验 + 超时保护
 ├── charting.py          # 图表引擎：列类型画像 / 智能选图 / 生成 Figure
@@ -258,6 +258,7 @@ CioData/
 │   ├── dashboard_page.py    # 展示页：16:9 画布 + 虚线网格 + 拖拽缩放 + 组件托管
 │   ├── dashboard_dialogs.py # 展示页配置框：图表 / 透视表 / 数值 / 多选（含实时预览与配色）
 │   ├── dash_chart.py    # 卡片与预览共用的图表画法（含逐元素配色、数值标注）
+│   ├── text_overlay.py  # 透明文字块的叠加层（Toplevel + 色键，挖空处可点穿）
 │   ├── appicon.py       # 接管标题栏图标（替换掉 customtkinter 自带 logo）
 │   ├── chat_panel.py    # AI 对话 + 语义层入口 + 对话/日志 Tab
 │   ├── run_log_view.py  # 运行日志折叠卡片（运行中实时刷新、保留展开态）
@@ -265,7 +266,7 @@ CioData/
 │   ├── sql_editor.py    # 行号 + 高亮编辑器
 │   ├── data_table.py    # 分页排序表格
 │   └── ...
-├── selfcheck.py         # 自检（452 项）
+├── selfcheck.py         # 自检（478 项）
 ├── generate_sample.py   # 中文示例数据生成
 ├── generate_sample_en.py# 英文示例数据生成
 ├── assets/              # 图标 + README 截图（screenshot*.png）
