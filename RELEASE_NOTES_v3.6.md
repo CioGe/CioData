@@ -184,8 +184,11 @@ Four things that only show up in daily use:
   to PowerPoint's theme blue.
 - **Value labels are adjustable and draggable.** *Show values* / *Label size* / *Reset
   positions* sit above the live preview, and you can **drag any number in the preview** to
-  move it — the offset is saved with the layout. Labels are skipped entirely above 40
-  elements per chart, and the plot reserves 10% headroom so they never clip the frame.
+  move it — bars, lines **and pie percentages**, since pie labels are now painted by the
+  same annotate layer instead of matplotlib's `autopct` (which produced text with no id and
+  a position the user could not move). The offset is saved with the layout. Labels are
+  skipped entirely above 40 elements per chart, and the plot reserves 10% headroom so they
+  never clip the frame.
 
 ---
 
@@ -214,7 +217,7 @@ fallback). Databricks is built in for the portable build; source users run
 
 ## Verification
 
-- **430 self-checks pass** without opening a window (pure logic: pivot/aggregation, chart
+- **436 self-checks pass** without opening a window (pure logic: pivot/aggregation, chart
   series, default palettes, value labels, dashboard layout, fact-sheet auditing, semantic
   compilation, project archive, session normalisation).
 - Windowed smoke tests cover tile drag/resize, selection affordances, the config dialogs,

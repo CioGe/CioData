@@ -1189,6 +1189,42 @@ def main():
     _dc.draw_chart(_a4, _f4, _fake, {"ctype": "bar", "labels": {"show": False}}, {})
     check("关掉显示后不画标注", len(_a4.texts) == 0, len(_a4.texts))
 
+    # ---------- 13.2b 饼图的百分比也要能拖（不能走 autopct） ----------
+    # autopct 生成的文字既没有 gid、位置也由 matplotlib 自己算，用户拖不动；
+    # 饼图必须和柱/折线用同一套 annotate 标注。
+    _pdata = {"x": ["A", "B", "C"],
+              "series": [{"name": "s", "values": [50.0, 30.0, 20.0]}]}
+    _f5 = _MFig(figsize=(4, 3))
+    _a5 = _f5.add_subplot(111)
+    _dc.draw_chart(_a5, _f5, _pdata, {"ctype": "pie"}, {})
+    _pgids = [t.get_gid() for t in _a5.texts if t.get_gid()]
+    check("饼图百分比标注带可拖动标记（gid）",
+          _pgids == ["l0.0", "l0.1", "l0.2"], _pgids)
+    check("饼图百分比文本是百分数",
+          all(t.get_text().endswith("%") for t in _a5.texts if t.get_gid()),
+          [t.get_text() for t in _a5.texts if t.get_gid()])
+    check("饼图标注默认不额外上移（居扇区中心）",
+          _dc.label_default_pad({"ctype": "pie"}) == 0.0
+          and _dc.label_offset({"ctype": "pie"}, "l0.0") == (0.0, 0.0),
+          (_dc.label_default_pad({"ctype": "pie"}),
+           _dc.label_offset({"ctype": "pie"}, "l0.0")))
+    check("柱状图标注默认上移 6pt（与饼图区分）",
+          _dc.label_default_pad({"ctype": "bar"}) == 6.0)
+    _f6 = _MFig(figsize=(4, 3))
+    _a6 = _f6.add_subplot(111)
+    _dc.draw_chart(_a6, _f6, _pdata,
+                   {"ctype": "pie", "labels": {"offsets": {"l0.1": [18, -9]}}}, {})
+    _p1 = [t for t in _a6.texts if t.get_gid() == "l0.1"]
+    check("饼图拖动后的位置能应用",
+          bool(_p1) and tuple(_p1[0].get_position()) == (18.0, -9.0),
+          _p1[0].get_position() if _p1 else "无 l0.1")
+    _f7 = _MFig(figsize=(4, 3))
+    _a7 = _f7.add_subplot(111)
+    _dc.draw_chart(_a7, _f7, _pdata, {"ctype": "pie", "labels": {"show": False}}, {})
+    check("饼图关掉显示后不画百分比",
+          not [t for t in _a7.texts if t.get_gid()],
+          [t.get_text() for t in _a7.texts])
+
     _px_src2 = open(os.path.join(_PROJECT, "pptx_export.py"), encoding="utf-8").read()
     check("PPT 导出与界面用同一套默认色板",
           "default_item_color" in _px_src2 and "DEFAULT_PALETTE" in _px_src2)

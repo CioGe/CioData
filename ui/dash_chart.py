@@ -12,9 +12,13 @@ spec 里与外观相关的字段（都可缺省）：
   body_font / body_size                      图内文字字体字号（刻度 / 图例 / 轴名）
   colors       {"s0": "#RRGGBB", "i3": "#RRGGBB"}
                s{i} = 第 i 个系列的默认色；i{j} = 第 j 个元素的色（盖过系列色）
+  labels       {"show": bool, "size": 0|5..28, "offsets": {"l0.2": [dx, dy]}}
+               数值标注：是否显示 / 字号（0 = 跟随图内文字 −1）/ 拖动后的位置（pt）
 """
 
 from __future__ import annotations
+
+import math
 
 DEFAULT_PALETTE = ["#5254E8", "#0EA5E9", "#10B981", "#F59E0B", "#EF4444",
                    "#8B5CF6", "#14B8A6", "#EC4899", "#84CC16", "#F97316"]
@@ -106,16 +110,33 @@ def label_size(spec):
 
 
 def label_offset(spec, key):
-    """某个标注的偏移（pt）；没拖过就用默认的正上方 6pt。"""
+    """某个标注的偏移（pt）；没拖过就用默认位置。
+
+    柱/折线的标注画在图形上方，默认再往上让 6pt 免得压住线；饼图的百分比本来
+    就落在扇区里，默认偏移必须是 0 —— 否则一打开图，所有百分比都会整体上移。
+    """
     val = label_spec(spec)["offsets"].get(key)
     try:
         return float(val[0]), float(val[1])
     except Exception:
-        return 0.0, float(DEFAULT_LABEL_PAD)
+        return 0.0, label_default_pad(spec)
 
 
-def _draw_labels(ax, items, spec, color):
-    """画数值标注；items = [(x, y, 文本, 键)]，键形如 i3（第 0 系列第 3 个元素）。"""
+def label_default_pad(spec):
+    """没拖动过时，标注相对锚点的默认偏移（pt）。饼图为 0，其余 6。"""
+    try:
+        if str(spec.get("ctype") or "") == "pie":
+            return 0.0
+    except Exception:
+        pass
+    return float(DEFAULT_LABEL_PAD)
+
+
+def _draw_labels(ax, items, spec, color, va="bottom"):
+    """画数值标注；items = [(x, y, 文本, 键)]，键形如 i3（第 0 系列第 3 个元素）。
+
+    饼图的锚点就在扇区中间，文字要以锚点为中心（va="center"），不然会往上顶。
+    """
     if not items or len(items) > MAX_LABELS:
         return []
     ls = label_size(spec)
@@ -125,7 +146,7 @@ def _draw_labels(ax, items, spec, color):
         try:
             t = ax.annotate(
                 txt, xy=(xv, yv), xytext=(dx, dy), textcoords="offset points",
-                ha="center", va="bottom", fontsize=ls, color=color,
+                ha="center", va=va, fontsize=ls, color=color,
                 annotation_clip=False,
             )
             t.set_gid(key)
@@ -217,22 +238,32 @@ def draw_chart(ax, fig, data, spec, style=None):
         cols = [item_color(spec, 0, i) for i, _v in pairs]
         show = label_spec(spec)["show"]
         ax.grid(False)
-        wedges, _texts, autotexts = ax.pie(
-            vals, labels=labels,
-            autopct=("%1.0f%%" if show else None),
+        # 百分比不走 autopct：autopct 生成的文字没有 gid、位置也由 matplotlib
+        # 自己算，用户拖不动。这里改成自己的 annotate，和柱/折线同一套标注机制。
+        _res = ax.pie(
+            vals, labels=labels, autopct=None,
             textprops={"fontsize": fs, "color": fg,
                        **({"family": font} if font else {})},
             colors=cols, startangle=90, counterclock=False)
-        # 百分比跟着「标注字号」走：扇区小的时候大字号会互相压住，得能调小
-        for t in autotexts or []:
-            try:
-                t.set_fontsize(label_size(spec))
-            except Exception:
-                pass
+        wedges = _res[0]        # autopct=None 时只返回 (wedges, texts)
         # 扇区按顺序打上标记，配置窗口据此知道用户点的是哪一块
         for j, wedge in enumerate(ax.patches):
             wedge.set_gid(f"s0|i{j}")
         ax.axis("equal")
+        if show:
+            total = float(sum(vals)) or 1.0
+            items = []
+            for j, (_idx, v) in enumerate(pairs):
+                try:
+                    w = wedges[j]
+                    # 扇区角度中点 → 扇区内的百分比位置（与 autopct 的
+                    # pctdistance=0.6 一致），拖动偏移直接叠在这个锚点上
+                    mid = math.radians((w.theta1 + w.theta2) / 2.0)
+                    items.append((0.6 * math.cos(mid), 0.6 * math.sin(mid),
+                                  "%1.0f%%" % (100.0 * v / total), f"l0.{j}"))
+                except Exception:
+                    continue
+            _draw_labels(ax, items, spec, fg, va="center")
         return ax
 
     if ctype == "scatter":
