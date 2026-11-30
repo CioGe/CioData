@@ -25,11 +25,12 @@ class RunLogView(ctk.CTkScrollableFrame):
         )
         self._fonts = FontsHolder.get()
         self._runs = []
+        self._open = set()      # "runid|stepIndex" —— 重绘时保留用户展开的步骤
         self._placeholder()
 
     # ---------- 对外 API ----------
     def render(self, runs):
-        """用完整的 Run 列表重绘（每次有新 Run 时由 App 调用）。"""
+        """用完整的 Run 列表重绘（生成过程中每来一步就会重绘一次）。"""
         for w in self.winfo_children():
             w.destroy()
         self._runs = list(runs or [])
@@ -58,15 +59,34 @@ class RunLogView(ctk.CTkScrollableFrame):
         top.pack(fill="x", padx=8, pady=(7, 2))
         mode = run.get("mode", "fallback")
         compiled = mode == "compiled"
-        badge = i18n.t("log.step.4") if compiled else i18n.t("log.step.fallback")
+        running = not run.get("done", True)
+        if running:
+            badge = i18n.t("log.running")
+            badge_fg, badge_bg = T.ACCENT, T.ACCENT_SOFT
+        elif compiled:
+            badge = i18n.t("log.step.4")
+            badge_fg, badge_bg = T.SUCCESS, T.SUCCESS_SOFT
+        else:
+            badge = i18n.t("log.step.fallback")
+            badge_fg, badge_bg = T.WARNING, T.WARNING_SOFT
         ctk.CTkLabel(
             top, text=badge, font=self._fonts.tiny,
-            text_color=T.SUCCESS if compiled else T.WARNING,
-            fg_color=T.SUCCESS_SOFT if compiled else T.WARNING_SOFT,
+            text_color=badge_fg, fg_color=badge_bg,
             corner_radius=4, padx=5, pady=1,
         ).pack(side="left")
-        ctk.CTkLabel(top, text=str(run.get("time", "")), font=self._fonts.tiny,
-                     text_color=T.TEXT_3).pack(side="right")
+
+        steps = run.get("steps", [])
+        if not isinstance(steps, list):
+            steps = []
+        total = 0
+        for s in steps:
+            try:
+                total += int(s.get("ms", 0))
+            except (TypeError, ValueError):
+                pass
+        meta = i18n.t("log.meta", n=len(steps), ms=total)
+        ctk.CTkLabel(top, text="%s · %s" % (str(run.get("time", "")), meta),
+                     font=self._fonts.tiny, text_color=T.TEXT_3).pack(side="right")
 
         question = str(run.get("question", ""))
         short = question if len(question) <= 80 else question[:77] + "..."
@@ -75,14 +95,12 @@ class RunLogView(ctk.CTkScrollableFrame):
             anchor="w", justify="left", wraplength=260,
         ).pack(fill="x", padx=8, pady=(2, 6))
 
-        steps = run.get("steps", [])
-        if not isinstance(steps, list):
-            steps = []
-        for step in steps:
+        rid = str(run.get("id", "")) or str(run.get("time", ""))
+        for i, step in enumerate(steps):
             if isinstance(step, dict):
-                self._draw_step(card, step)
+                self._draw_step(card, step, "%s|%d" % (rid, i))
 
-    def _draw_step(self, parent, step):
+    def _draw_step(self, parent, step, key=""):
         title = str(step.get("title", ""))
         status = step.get("status", "ok")
         ms = step.get("ms", 0)
@@ -106,15 +124,17 @@ class RunLogView(ctk.CTkScrollableFrame):
         )
         outer.pack(fill="x", padx=6, pady=(0, 4))
 
-        state = {"open": False}
+        state = {"open": key in self._open}
         detail = ctk.CTkFrame(outer, fg_color="transparent")
 
         def toggle():
             state["open"] = not state["open"]
             if state["open"]:
+                self._open.add(key)
                 detail.pack(fill="x", padx=6, pady=(2, 6))
                 btn.configure(text_color=T.ACCENT)
             else:
+                self._open.discard(key)
                 detail.pack_forget()
                 btn.configure(text_color=color)
 
@@ -127,6 +147,10 @@ class RunLogView(ctk.CTkScrollableFrame):
 
         self._text_block(detail, i18n.t("log.input"), inp, height=64)
         self._text_block(detail, i18n.t("log.output"), out, height=80)
+
+        if state["open"]:
+            detail.pack(fill="x", padx=6, pady=(2, 6))
+            btn.configure(text_color=T.ACCENT)
 
     def _text_block(self, parent, caption, content, height):
         ctk.CTkLabel(parent, text=caption, font=self._fonts.tiny,

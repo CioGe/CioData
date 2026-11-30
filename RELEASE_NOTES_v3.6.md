@@ -162,8 +162,30 @@ switching and a Chinese/English toggle.
   templates now live in `config.py`, which is why output is far more stable.
 - Window icon is the project's own `icon.ico` (customtkinter's blue square no longer
   flashes in).
-- **381 fully paired Chinese/English UI strings** (159 before), covering every new screen.
+- **389 fully paired Chinese/English UI strings** (159 before), covering every new screen.
 - Window geometry, theme, language and the current page are all remembered.
+
+### 10. Interaction fixes (second pass)
+
+Four things that only show up in daily use:
+
+- **The chat input no longer vanishes on a small window.** At the 1100×680 minimum the
+  input box used to be squeezed to a single pixel because Tk's `pack` hands out space in
+  queue order and the input row queued last. It now claims the bottom edge first, and the
+  snippet column above the right rail gives up height first (at most 30%, 160–300 px).
+- **The Run Log actually shows the run.** Cards appear the moment you send and refresh
+  step by step — semantic hit, the **candidate options** that go into the prompt, the full
+  system prompt, the model's **raw reply**, the parsed intent JSON (indented), and the
+  compiled SQL or its error. A "Running" badge tells a stall apart from a slow model, the
+  header shows `6 steps · 829 ms`, and steps you expanded stay expanded through refreshes.
+- **Charts default to one colour per data point.** A single-series bar/pie walks the
+  palette element by element instead of drawing everything in the same indigo; multiple
+  series take one colour each. PPT export now shares that palette instead of falling back
+  to PowerPoint's theme blue.
+- **Value labels are adjustable and draggable.** *Show values* / *Label size* / *Reset
+  positions* sit above the live preview, and you can **drag any number in the preview** to
+  move it — the offset is saved with the layout. Labels are skipped entirely above 40
+  elements per chart, and the plot reserves 10% headroom so they never clip the frame.
 
 ---
 
@@ -192,9 +214,9 @@ fallback). Databricks is built in for the portable build; source users run
 
 ## Verification
 
-- **399 self-checks pass** without opening a window (pure logic: pivot/aggregation, chart
-  series, dashboard layout, fact-sheet auditing, semantic compilation, project archive,
-  session normalisation).
+- **430 self-checks pass** without opening a window (pure logic: pivot/aggregation, chart
+  series, default palettes, value labels, dashboard layout, fact-sheet auditing, semantic
+  compilation, project archive, session normalisation).
 - Windowed smoke tests cover tile drag/resize, selection affordances, the config dialogs,
   language switching (no duplicated UI), and the AI caption chain end to end.
 - The portable archive is repacked and verified (`testzip`) on every change.

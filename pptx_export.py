@@ -505,10 +505,25 @@ def _add_chart(slide, tile, df, lang, left, top, width, height):
 
 
 def _apply_chart_colors(chart, spec, ctype):
-    """把用户在配置里挑的色应用到 PPT 原生图表上（没挑就保持主题色）。"""
+    """把配色应用到 PPT 原生图表上，和应用里的默认配色保持一致。
+
+    以前只在用户手动挑过色时才上色，没挑就留 PowerPoint 主题色 —— 于是
+    应用里一张彩色柱状图导到 PPT 变成一片蓝。现在默认也走 dash_chart 的
+    同一套色板：单系列（柱状/饼图）按元素一色，多系列按系列一色。
+    """
+    # dash_chart 住在 ui/ 里：应用内是包内导入，selfcheck 里是顶层导入，
+    # 两种路径都要能拿到（这里只取纯函数与色板，不会把 Tk 带进来）。
+    try:
+        from ui import dash_chart as DC
+    except Exception:
+        try:
+            import dash_chart as DC
+        except Exception:
+            return
+
     colors = spec.get("colors") or {}
-    if not isinstance(colors, dict) or not colors:
-        return
+    if not isinstance(colors, dict):
+        colors = {}
     try:
         nser = len(list(chart.series))
     except Exception:
@@ -518,8 +533,10 @@ def _apply_chart_colors(chart, spec, ctype):
             s = chart.series[i]
         except Exception:
             continue
-        s_rgb = _hex_rgb(colors.get(f"s{i}"))
-        if s_rgb is not None:
+        s_rgb = _hex_rgb(colors.get(f"s{i}")) or _hex_rgb(
+            DC.DEFAULT_PALETTE[i % len(DC.DEFAULT_PALETTE)])
+        if s_rgb is not None and not (ctype in ("bar", "pie") and nser <= 1):
+            # 单系列柱/饼要逐元素上色，系列整体色留给逐元素循环决定
             try:
                 if ctype == "line":
                     s.format.line.color.rgb = s_rgb
@@ -528,14 +545,15 @@ def _apply_chart_colors(chart, spec, ctype):
                     s.format.fill.fore_color.rgb = s_rgb
             except Exception:
                 pass
-        # 单系列时允许逐个元素上色（柱子 / 扇区）
+        # 单系列时逐元素上色（柱子 / 扇区）
         if ctype in ("bar", "pie") and nser <= 1:
             try:
                 npts = len(list(s.points))
             except Exception:
                 npts = 0
             for j in range(npts):
-                rgb = _hex_rgb(colors.get(f"i{j}"))
+                rgb = _hex_rgb(colors.get(f"i{j}")) or _hex_rgb(
+                    DC.default_item_color(1, 0, j))
                 if rgb is None:
                     continue
                 try:

@@ -22,6 +22,7 @@ import i18n
 _W = 620
 _PREVIEW_H = 210
 _SIZE_CHOICES = ("8", "9", "10", "11", "12", "14", "16", "18", "20", "24", "28", "32")
+_LABEL_SIZES = ("6", "7", "8", "9", "10", "11", "12", "14", "16", "18")
 _SWATCHES = ("#5254E8", "#0EA5E9", "#10B981", "#F59E0B", "#EF4444",
              "#8B5CF6", "#14B8A6", "#EC4899", "#84CC16", "#64748B")
 
@@ -513,7 +514,7 @@ class _StyleBlock:
 # ============================================================
 class ChartConfigDialog(ModalDialog):
     def __init__(self, master, df, spec=None, lang="zh"):
-        super().__init__(master, i18n.t("dash.chart.dialog"), width=720, height=800)
+        super().__init__(master, i18n.t("dash.chart.dialog"), width=720, height=840)
         self._df = df
         self._lang = lang
         s = dict(DB.default_chart_spec())
@@ -527,6 +528,7 @@ class ChartConfigDialog(ModalDialog):
         self._pv_ax = None
         self._pv_canvas = None
         self._last_data = {}
+        self._drag = None           # 正在拖动的数值标注
 
         body = ctk.CTkScrollableFrame(self, fg_color="transparent")
         body.pack(fill="both", expand=True, padx=18, pady=(14, 0))
@@ -714,6 +716,7 @@ class ChartConfigDialog(ModalDialog):
 
     # ---------- 预览 ----------
     def _build_preview(self):
+        self._build_label_bar()
         self.preview_box = ctk.CTkFrame(self, fg_color=T.SURFACE, corner_radius=8,
                                         border_width=1, border_color=T.BORDER,
                                         height=_PREVIEW_H)
@@ -721,6 +724,65 @@ class ChartConfigDialog(ModalDialog):
         self.preview_box.pack_propagate(False)
         # 窗口还没上屏时宽高是 1x1，等 Tk 分配好尺寸再画
         self.preview_box.bind("<Configure>", lambda _e: self._schedule_preview())
+
+    # ---------- 数据标注 ----------
+    def _build_label_bar(self):
+        """预览上方的标注控制条：开关 / 字号 / 复位位置 + 拖动提示。"""
+        bar = ctk.CTkFrame(self, fg_color="transparent")
+        bar.pack(fill="x", padx=18, pady=(8, 0))
+        self._label_bar = bar
+
+        lspec = DC.label_spec(self._spec)
+        self.label_var = ctk.BooleanVar(value=lspec["show"])
+        ctk.CTkCheckBox(
+            bar, text=i18n.t("dash.label.show"), variable=self.label_var,
+            font=self._fonts.small, text_color=T.TEXT_2,
+            checkbox_width=16, checkbox_height=16,
+            command=self._on_label_toggle,
+        ).pack(side="left")
+
+        ctk.CTkLabel(bar, text=i18n.t("dash.label.size"), font=self._fonts.small,
+                     text_color=T.TEXT_2).pack(side="left", padx=(14, 4))
+        sizes = [i18n.t("dash.label.auto")] + list(_LABEL_SIZES)
+        cur = lspec["size"]
+        self.label_size_menu = self.combo(
+            bar, sizes,
+            str(cur) if cur > 0 else i18n.t("dash.label.auto"),
+            command=self._on_label_size, width=76, height=26)
+        self.label_size_menu.pack(side="left")
+
+        SubtleButton(bar, text=i18n.t("dash.label.reset"),
+                     command=self._reset_label_pos, width=76, height=26).pack(
+            side="left", padx=(10, 0))
+        ctk.CTkLabel(bar, text=i18n.t("dash.label.hint"), font=self._fonts.tiny,
+                     text_color=T.TEXT_3).pack(side="right")
+
+    def _labels_dict(self):
+        labels = self._spec.get("labels")
+        if not isinstance(labels, dict):
+            labels = {}
+            self._spec["labels"] = labels
+        return labels
+
+    def _on_label_toggle(self):
+        self._labels_dict()["show"] = bool(self.label_var.get())
+        self._refresh()
+
+    def _on_label_size(self, value):
+        labels = self._labels_dict()
+        if value == i18n.t("dash.label.auto"):
+            labels.pop("size", None)
+        else:
+            try:
+                labels["size"] = int(value)
+            except Exception:
+                labels.pop("size", None)
+        self._refresh()
+
+    def _reset_label_pos(self):
+        labels = self._labels_dict()
+        labels.pop("offsets", None)
+        self._refresh()
 
     def _schedule_preview(self):
         if self._pv_job is not None:
@@ -802,6 +864,8 @@ class ChartConfigDialog(ModalDialog):
         canvas.get_tk_widget().configure(bg=T.resolve(T.SURFACE), highlightthickness=0)
         canvas.get_tk_widget().pack(fill="both", expand=True)
         canvas.mpl_connect("button_press_event", self._on_preview_click)
+        canvas.mpl_connect("motion_notify_event", self._on_preview_motion)
+        canvas.mpl_connect("button_release_event", self._on_preview_release)
         canvas.draw_idle()
         self._pv_ax = ax
         self._pv_canvas = canvas
@@ -856,7 +920,70 @@ class ChartConfigDialog(ModalDialog):
                 except Exception:
                     pass
 
+    # ---------- 预览里的数值标注：拖动挪位置 ----------
+    def _hit_label(self, event):
+        ax = self._pv_ax
+        if ax is None:
+            return None
+        try:
+            rend = ax.figure.canvas.get_renderer()
+        except Exception:
+            return None
+        for t in getattr(ax, "texts", []):
+            if not str(t.get_gid() or "").startswith("l"):
+                continue          # 只有数值标注（gid = l{系列}.{序号}）能拖
+            try:
+                bb = t.get_window_extent(renderer=rend).expanded(1.6, 1.9)
+                if bb.contains(event.x, event.y):
+                    return t
+            except Exception:
+                continue
+        return None
+
+    def _on_preview_press(self, event):
+        """按在标注上 → 进入拖动状态，交给 _on_preview_motion 跟手。"""
+        t = self._hit_label(event)
+        if t is None:
+            return False
+        dx, dy = DC.label_offset(self._spec, t.get_gid())
+        self._drag = {"text": t, "key": t.get_gid(),
+                      "x": event.x, "y": event.y, "dx": dx, "dy": dy}
+        return True
+
+    def _on_preview_motion(self, event):
+        d = self._drag
+        if not d or event.x is None or event.y is None:
+            return
+        try:
+            dpi = float(d["text"].figure.dpi or 100.0)
+        except Exception:
+            dpi = 100.0
+        # 屏幕像素 → pt（matplotlib 的 offset points 就是 pt）
+        dx = d["dx"] + (event.x - d["x"]) * 72.0 / dpi
+        dy = d["dy"] + (event.y - d["y"]) * 72.0 / dpi
+        d["cur"] = (dx, dy)
+        try:
+            d["text"].set_position((dx, dy))
+            self._pv_canvas.draw_idle()
+        except Exception:
+            pass
+
+    def _on_preview_release(self, event):
+        d = self._drag
+        self._drag = None
+        if not d or "cur" not in d:
+            return
+        labels = self._labels_dict()
+        offs = labels.get("offsets")
+        if not isinstance(offs, dict):
+            offs = {}
+            labels["offsets"] = offs
+        offs[d["key"]] = [round(d["cur"][0], 1), round(d["cur"][1], 1)]
+        self._refresh()
+
     def _on_preview_click(self, event):
+        if self._on_preview_press(event):
+            return                      # 点在标注上：只拖动，不改选中色块
         ax = self._pv_ax
         if ax is None or getattr(event, "inaxes", None) is not ax:
             self._select_none()

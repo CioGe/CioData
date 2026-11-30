@@ -7,6 +7,7 @@ CioData 主窗口：标题栏 + 三区布局 + 状态栏。
 
 import os
 import json
+import queue
 import time
 from datetime import datetime
 import tkinter.filedialog as filedialog
@@ -34,6 +35,16 @@ from llm_client import LLMClient, list_ollama_models
 
 _PROJECT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SAMPLE_FILE = os.path.join(_PROJECT_DIR, "示例销售数据.xlsx")
+
+
+def _pretty(value):
+    """运行日志展示用：dict / list 转成缩进 JSON，其余原样转字符串。"""
+    if isinstance(value, (dict, list)):
+        try:
+            return json.dumps(value, ensure_ascii=False, indent=2)
+        except Exception:
+            return str(value)
+    return str(value)
 
 
 def _project_reason(err):
@@ -108,6 +119,7 @@ class App(ctk.CTk):
         self.semantic_path = ""        # 当前 YAML 路径
         self.semantic_name = ""        # 当前语义层显示名
         self.run_logs = []             # Run Log：仅内存，关闭即清空
+        self._run_queue = queue.Queue()  # 工作线程 → 主线程的日志快照（见 _pump_runs）
         self._chat_tab = "chat"        # 语言重建时保留 Tab 状态
         self._project_path = ""        # 当前项目文件（另存为时用来预填文件名）
         self._restore_semantic()
@@ -141,6 +153,8 @@ class App(ctk.CTk):
         # Ollama 后端：延迟自动扫描本地模型（等界面就绪）
         if self.sidebar._current_backend() == "ollama":
             self.after(600, self._scan_ollama)
+        # 运行日志泵：把工作线程推进来的步骤快照搬进界面（Tk 只能在主线程碰）
+        self.after(150, self._pump_runs)
         # 会话恢复：等界面映射完成再跑。TaskRunner 只有单任务槽，
         # _try_restore_session / _scan_ollama 两侧都做 busy 让位，谁先谁后都不冲突。
         if self._restore_snapshot:
@@ -233,6 +247,8 @@ class App(ctk.CTk):
         right.grid_rowconfigure(0, weight=0, minsize=220)   # 上：片段存储（固定高，内部滚动）
         right.grid_rowconfigure(1, weight=1, minsize=280)   # 下：AI 对话（吸收剩余高）
         right.grid_columnconfigure(0, weight=1)
+        self._right_col = right
+        self._snippet_h = None
 
         self.snippets = SqlSnippetsPanel(
             right, self.settings,
@@ -256,8 +272,37 @@ class App(ctk.CTk):
         self.chat.grid(row=1, column=0, sticky="nsew", padx=8, pady=(4, 8))
         self.chat.grid_propagate(False)
 
+        # 片段区的高度按窗口比例分配，不能任由它按自然高度（10 个槽位 ≈ 290px）
+        # 把对话区顶掉 —— 小屏上那就是「AI 输入框消失」的直接原因。
+        # 注意用 pack_propagate：这个面板内部是用 pack 摆槽位的，只有关掉
+        # pack 传播，configure(height=...) 才会真正生效（grid_propagate 管不到）。
+        try:
+            self.snippets.pack_propagate(False)
+            self.snippets.configure(height=220)
+            right.bind("<Configure>", self._fit_right_col)
+        except Exception:
+            pass
+
         self._build_dashboard()
         self._apply_page()
+
+    def _fit_right_col(self, event=None):
+        """右栏高度分配：片段区最多占 28%（148–260px），其余全给 AI 对话。"""
+        r = getattr(self, "_right_col", None)
+        if r is None:
+            return
+        h = r.winfo_height()
+        if h <= 1:
+            return
+        top = max(160, min(300, int(h * 0.30)))
+        if top == self._snippet_h:
+            return
+        self._snippet_h = top
+        try:
+            r.grid_rowconfigure(0, minsize=top)
+            self.snippets.configure(height=top)
+        except Exception:
+            pass
 
     # ==================== 数据展示页 ====================
     def _build_dashboard(self):
@@ -1037,101 +1082,130 @@ class App(ctk.CTk):
 
         def work():
             steps = []
+            rid = "r%d" % (int(time.time() * 1000) % 10 ** 9)
             run = {
+                "id": rid,
                 "question": text,
                 "time": datetime.now().strftime("%H:%M:%S"),
                 "mode": "fallback",
+                "done": False,
                 "steps": steps,
             }
+
+            def snap(done=False):
+                """把当前进度推给主线程（工作线程不能碰 Tk）。
+
+                每完成一步就推一次，日志页因此在生成过程中就能逐步长出来；
+                以前只在整条链路跑完才 push 一次，跑的时候看什么都是空的。
+                """
+                try:
+                    self._run_queue.put_nowait({
+                        "id": rid,
+                        "question": run["question"],
+                        "time": run["time"],
+                        "mode": run["mode"],
+                        "done": bool(done),
+                        "steps": [dict(s) for s in steps],
+                    })
+                except Exception:
+                    pass
 
             def add(title, status, t0, inp, out):
                 steps.append({
                     "title": title,
                     "status": status,
                     "ms": int((time.perf_counter() - t0) * 1000),
-                    "input": str(inp),
-                    "output": str(out),
+                    "input": _pretty(inp),
+                    "output": _pretty(out),
                 })
+                snap()
 
             parsed = None
             fail_reason = ""
-            if sem is not None:
-                t0 = time.perf_counter()
-                add(i18n.t("log.step.0"), "ok", t0, sem.path, sem.summary())
-
-                opts = sem.build_prompt_options()
-                # 注意：提示词内含 JSON 示例的裸花括号，只能用 replace，不能 format
-                tpl = config.INTENT_PROMPT_EN if is_en else config.INTENT_PROMPT_ZH
-                sys_prompt = tpl.replace("{options}", opts)
-                t0 = time.perf_counter()
-                add(i18n.t("log.step.1"), "ok", t0,
-                    text + "\n\n[YAML 可选项]\n" + opts, sys_prompt)
-
-                for attempt in (1, 2):
-                    t0 = time.perf_counter()
-                    try:
-                        raw = llm.ask_json(text, sys_prompt, history_snapshot)
-                        add(i18n.t("log.step.2") + " #%d" % attempt,
-                            "ok", t0, sys_prompt, raw)
-                    except Exception as e:
-                        add(i18n.t("log.step.2") + " #%d" % attempt,
-                            "fail", t0, sys_prompt, str(e))
-                        fail_reason = str(e)
-                        break
-
-                    t0 = time.perf_counter()
-                    ok, result = sem.validate(raw)
-                    add(i18n.t("log.step.3") + " #%d" % attempt,
-                        "ok" if ok else "fail", t0, raw,
-                        json.dumps(result, ensure_ascii=False) if ok else str(result))
-                    if ok:
-                        parsed = result
-                        break
-                    fail_reason = str(result)
-                    if attempt == 1:
-                        sys_prompt = (sys_prompt +
-                                      "\n\n[上次输出不合法，请修正]\n" + str(result))
-
-                if parsed is not None:
-                    intent_json = json.dumps(parsed, ensure_ascii=False)
-                    t0 = time.perf_counter()
-                    try:
-                        sql = sem.compile(parsed)
-                        add(i18n.t("log.step.4"), "ok", t0, intent_json, sql)
-                    except Exception as e:
-                        add(i18n.t("log.step.4"), "fail", t0, intent_json, str(e))
-                        fail_reason = str(e)
-                        sql = ""
-                    if sql:
-                        t0 = time.perf_counter()
-                        ok2, err2 = validate_readonly_query(sql)
-                        add(i18n.t("log.step.5"), "ok" if ok2 else "fail",
-                            t0, sql, "PASS" if ok2 else str(err2))
-                        if ok2:
-                            run["mode"] = "compiled"
-                            echo = i18n.t("chat.echo",
-                                          text=sem.echo_line(parsed))
-                            return ("compiled", sql, "", echo, run)
-                        fail_reason = str(err2)
-            else:
-                fail_reason = i18n.t("chat.semantic_none")
-
-            # ---------- 兜底链路 ----------
-            tpl = (config.FALLBACK_SQL_PROMPT_EN if is_en
-                   else config.FALLBACK_SQL_PROMPT_ZH)
-            fb_sys = tpl.replace("{schema}", schema_hint)
-            t0 = time.perf_counter()
             try:
-                raw_fb = llm.nl2sql(text, fb_sys, "", history_snapshot)
-                add(i18n.t("log.step.fallback"), "ok", t0,
-                    i18n.t("chat.fallback_tag") + " · " + fail_reason +
-                    "\n\n[兜底提示词]\n" + fb_sys, raw_fb)
-            except Exception as e:
-                add(i18n.t("log.step.fallback"), "fail", t0, fb_sys, str(e))
-                return ("error", str(e), "", "", run)
-            if raw_fb.startswith("❌"):
-                return ("error", raw_fb, "", "", run)
-            return ("fallback", raw_fb, i18n.t("chat.fallback_tag"), "", run)
+                if sem is not None:
+                    t0 = time.perf_counter()
+                    add(i18n.t("log.step.0"), "ok", t0, sem.path, sem.summary())
+
+                    # 候选口径：这就是「YAML 命中了什么」的原始材料 ——
+                    # 维度 / 度量 / 枚举值全在这里，LLM 只能从中挑。
+                    opts = sem.build_prompt_options()
+                    # 注意：提示词内含 JSON 示例的裸花括号，只能用 replace，不能 format
+                    tpl = config.INTENT_PROMPT_EN if is_en else config.INTENT_PROMPT_ZH
+                    sys_prompt = tpl.replace("{options}", opts)
+                    t0 = time.perf_counter()
+                    add(i18n.t("log.step.opts"), "ok", t0, text, opts)
+                    t0 = time.perf_counter()
+                    add(i18n.t("log.step.1"), "ok", t0, opts, sys_prompt)
+
+                    for attempt in (1, 2):
+                        t0 = time.perf_counter()
+                        try:
+                            raw = llm.ask_json(text, sys_prompt, history_snapshot)
+                            add(i18n.t("log.step.2") + " #%d" % attempt,
+                                "ok", t0, text, raw)
+                        except Exception as e:
+                            add(i18n.t("log.step.2") + " #%d" % attempt,
+                                "fail", t0, text, str(e))
+                            fail_reason = str(e)
+                            break
+
+                        t0 = time.perf_counter()
+                        ok, result = sem.validate(raw)
+                        add(i18n.t("log.step.3") + " #%d" % attempt,
+                            "ok" if ok else "fail", t0, raw,
+                            json.dumps(result, ensure_ascii=False, indent=2) if ok
+                            else str(result))
+                        if ok:
+                            parsed = result
+                            break
+                        fail_reason = str(result)
+                        if attempt == 1:
+                            sys_prompt = (sys_prompt +
+                                          "\n\n[上次输出不合法，请修正]\n" + str(result))
+
+                    if parsed is not None:
+                        intent_json = json.dumps(parsed, ensure_ascii=False, indent=2)
+                        t0 = time.perf_counter()
+                        try:
+                            sql = sem.compile(parsed)
+                            add(i18n.t("log.step.4"), "ok", t0, intent_json, sql)
+                        except Exception as e:
+                            add(i18n.t("log.step.4"), "fail", t0, intent_json, str(e))
+                            fail_reason = str(e)
+                            sql = ""
+                        if sql:
+                            t0 = time.perf_counter()
+                            ok2, err2 = validate_readonly_query(sql)
+                            add(i18n.t("log.step.5"), "ok" if ok2 else "fail",
+                                t0, sql, "PASS" if ok2 else str(err2))
+                            if ok2:
+                                run["mode"] = "compiled"
+                                echo = i18n.t("chat.echo",
+                                              text=sem.echo_line(parsed))
+                                return ("compiled", sql, "", echo, run)
+                            fail_reason = str(err2)
+                else:
+                    fail_reason = i18n.t("chat.semantic_none")
+
+                # ---------- 兜底链路 ----------
+                tpl = (config.FALLBACK_SQL_PROMPT_EN if is_en
+                       else config.FALLBACK_SQL_PROMPT_ZH)
+                fb_sys = tpl.replace("{schema}", schema_hint)
+                t0 = time.perf_counter()
+                try:
+                    raw_fb = llm.nl2sql(text, fb_sys, "", history_snapshot)
+                    add(i18n.t("log.step.fallback"), "ok", t0,
+                        i18n.t("chat.fallback_tag") + " · " + fail_reason +
+                        "\n\n[兜底提示词]\n" + fb_sys, raw_fb)
+                except Exception as e:
+                    add(i18n.t("log.step.fallback"), "fail", t0, fb_sys, str(e))
+                    return ("error", str(e), "", "", run)
+                if raw_fb.startswith("❌"):
+                    return ("error", raw_fb, "", "", run)
+                return ("fallback", raw_fb, i18n.t("chat.fallback_tag"), "", run)
+            finally:
+                snap(done=True)
 
         def on_success(packed):
             kind, sql, tag, echo, run = packed
@@ -1145,8 +1219,8 @@ class App(ctk.CTk):
             self.chat_history.append({
                 "role": "assistant", "content": "已生成SQL:\n" + sql,
             })
-            self.run_logs.append(run)
-            self.chat.refresh_logs(self.run_logs)
+            # run 由 _pump_runs 统一入库（工作线程在每一步、以及 finally 里推快照），
+            # 这里不再 append，否则同一次提问会出现两条日志。
             self._set_status(i18n.t("status.ai_sql_ready"))
 
         def on_error(err):
@@ -1171,6 +1245,34 @@ class App(ctk.CTk):
         self.chat.reset()
         self.chat.refresh_logs([])
         self._set_status(i18n.t("status.chat_cleared"))
+
+    def _pump_runs(self):
+        """把工作线程推送的日志快照搬进 run_logs（同一个 run 反复覆盖，不重复追加）。"""
+        changed = False
+        try:
+            while True:
+                snap = self._run_queue.get_nowait()
+                rid = snap.get("id")
+                for i, old in enumerate(self.run_logs):
+                    if isinstance(old, dict) and old.get("id") == rid:
+                        self.run_logs[i] = snap
+                        break
+                else:
+                    self.run_logs.append(snap)
+                changed = True
+        except queue.Empty:
+            pass
+        except Exception:
+            pass
+        if changed:
+            try:
+                self.chat.refresh_logs(self.run_logs)
+            except Exception:
+                pass
+        try:
+            self.after(160, self._pump_runs)
+        except Exception:
+            pass  # 窗口已销毁
 
     # ==================== 主题 ====================
     def _toggle_theme(self):

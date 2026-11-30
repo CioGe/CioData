@@ -623,7 +623,9 @@ def main():
           "_on_load_semantic" in app_src and "_restore_semantic" in app_src)
     check("App 有兜底标注与口径回显",
           "chat.fallback_tag" in app_src and "chat.echo" in app_src)
-    check("App 收集运行日志", "self.run_logs.append(run)" in app_src)
+    # 日志改成「工作线程推快照 → 主线程 _pump_runs 入库」，行里不再直接 append(run)
+    check("App 收集运行日志（队列泵入库）",
+          "self.run_logs.append(snap)" in app_src)
     _st = open(os.path.join(_PROJECT, "settings.py"), encoding="utf-8").read()
     check("settings 有语义层路径键",
           "semantic_yaml_path" in _st and "semantic_yaml_name" in _st)
@@ -1133,6 +1135,108 @@ def main():
           _a2.patches[0].get_facecolor())
     check("没指定的元素仍走默认色板",
           _a2.patches[1].get_facecolor() != _rgba("#EF4444"))
+
+    # ---------- 13.1 默认配色（单系列逐元素、多系列按系列） ----------
+    check("单系列默认逐元素异色",
+          _dc.default_item_color(1, 0, 0) != _dc.default_item_color(1, 0, 1),
+          [_dc.default_item_color(1, 0, j) for j in range(3)])
+    check("多系列同系列内保持同色",
+          _dc.default_item_color(2, 0, 0) == _dc.default_item_color(2, 0, 3))
+    check("多系列不同系列异色",
+          _dc.default_item_color(2, 0, 0) != _dc.default_item_color(2, 1, 0))
+    check("用户元素色优先于默认色板",
+          _dc.item_color({"colors": {"i1": "#123456"}}, 0, 1, 1) == "#123456",
+          _dc.item_color({"colors": {"i1": "#123456"}}, 0, 1, 1))
+    _bar_colors = {p.get_facecolor() for p in _a1.patches}
+    check("单系列柱状图默认就画出多种颜色",
+          len(_bar_colors) >= 3, len(_bar_colors))
+
+    # ---------- 13.2 数值标注 ----------
+    _ls0 = _dc.label_spec({})
+    check("labels 缺省为显示、字号跟随图内文字",
+          _ls0["show"] is True and _ls0["size"] == 0, _ls0)
+    check("labels 字号缺省 = 图内字号 - 1",
+          _dc.label_size({}) == max(6, _dc.body_size({}) - 1),
+          (_dc.label_size({}), _dc.body_size({})))
+    check("labels 显式字号生效",
+          _dc.label_size({"labels": {"size": 16}}) == 16)
+    check("labels 越界字号被夹回",
+          _dc.label_size({"labels": {"size": 99}}) <= 28)
+    check("标注缺省位置在正上方",
+          _dc.label_offset({}, "l0.0") == (0.0, float(_dc.DEFAULT_LABEL_PAD)),
+          _dc.label_offset({}, "l0.0"))
+    check("拖动后的标注位置能读回",
+          _dc.label_offset({"labels": {"offsets": {"l0.1": [12, -5]}}}, "l0.1")
+          == (12.0, -5.0))
+    check("默认阈值内每个元素都有数值标注",
+          len(_a1.texts) == 3, len(_a1.texts))
+    check("数值标注带可拖动标记（gid）",
+          all(t.get_gid() for t in _a1.texts),
+          [t.get_gid() for t in _a1.texts])
+    check("拖动后的标注位置在重画后保持",
+          _dc.label_offset({"labels": {"offsets": {"l0.0": [9, -4]}}}, "l0.0")
+          == (9.0, -4.0))
+    _f3 = _MFig(figsize=(4, 3))
+    _a3 = _f3.add_subplot(111)
+    _dc.draw_chart(_a3, _f3, {"x": ["c%d" % i for i in range(_dc.MAX_LABELS + 3)],
+                              "series": [{"name": "s",
+                                          "values": [float(i + 1) for i in range(_dc.MAX_LABELS + 3)]}]},
+                   {"ctype": "bar"}, {})
+    check("元素太多时不画标注（避免糊成一团）",
+          len(_a3.texts) == 0, len(_a3.texts))
+    _f4 = _MFig(figsize=(4, 3))
+    _a4 = _f4.add_subplot(111)
+    _dc.draw_chart(_a4, _f4, _fake, {"ctype": "bar", "labels": {"show": False}}, {})
+    check("关掉显示后不画标注", len(_a4.texts) == 0, len(_a4.texts))
+
+    _px_src2 = open(os.path.join(_PROJECT, "pptx_export.py"), encoding="utf-8").read()
+    check("PPT 导出与界面用同一套默认色板",
+          "default_item_color" in _px_src2 and "DEFAULT_PALETTE" in _px_src2)
+    check("PPT 导出不再「没挑过色就留主题蓝」",
+          "DC.default_item_color" in _px_src2)
+
+    # ---------- 13.3 界面：标注控制条 / 拖动 / 小屏输入区 / 实时日志 ----------
+    _dd_src2 = open(os.path.join(_PROJECT, "ui", "dashboard_dialogs.py"),
+                    encoding="utf-8").read()
+    check("配置窗口有标注控制条（显示/字号/复位）",
+          all(k in _dd_src2 for k in ("_build_label_bar", "label_size_menu",
+                                      "_reset_label_pos")))
+    check("预览里可以拖动数值标注",
+          all(k in _dd_src2 for k in ("_hit_label", "_on_preview_press",
+                                      "_on_preview_motion", "_on_preview_release")))
+    check("拖动位置写回 spec 的 labels.offsets",
+          '"offsets"' in _dd_src2 and "motion_notify_event" in _dd_src2)
+
+    _cp_src = open(os.path.join(_PROJECT, "ui", "chat_panel.py"), encoding="utf-8").read()
+    check("小屏优先保住输入区（side=bottom 先入队）",
+          'side="bottom"' in _cp_src)
+    check("Tab 切换用 lift/lower（ScrollableFrame 不代理 tkraise）",
+          ".lift()" in _cp_src and ".lower()" in _cp_src
+          and ".tkraise(" not in _cp_src)
+    check("分段按钮建好后默认选中当前 Tab",
+          "self.set_tab(self.current_tab)" in _cp_src)
+
+    _app_src = open(os.path.join(_PROJECT, "ui", "app.py"), encoding="utf-8").read()
+    check("运行日志边跑边推（队列 + 主线程泵）",
+          "_run_queue" in _app_src and "def _pump_runs" in _app_src)
+    check("右栏片段区按窗口高度分配（不再顶穿对话区）",
+          "_fit_right_col" in _app_src and "pack_propagate(False)" in _app_src)
+    check("日志里能看到候选口径原文",
+          "build_prompt_options" in _app_src and "log.step.opts" in _app_src)
+    _rlv_src = open(os.path.join(_PROJECT, "ui", "run_log_view.py"),
+                    encoding="utf-8").read()
+    check("运行中的日志卡片显示「生成中」",
+          "log.running" in _rlv_src)
+    check("重画时保留用户展开的步骤",
+          "self._open" in _rlv_src)
+
+    _lab_keys = ("dash.label.show", "dash.label.size", "dash.label.auto",
+                 "dash.label.reset", "dash.label.hint")
+    _miss2 = [k for k in _lab_keys if k not in zh_keys or k not in en_keys]
+    check("标注相关文案 i18n 齐全", not _miss2, _miss2)
+    _log_keys = ("log.step.opts", "log.meta", "log.running")
+    _miss3 = [k for k in _log_keys if k not in zh_keys or k not in en_keys]
+    check("运行日志新文案 i18n 齐全", not _miss3, _miss3)
 
     check("style_of 接受字符串字号",
           _db.style_of({"body_size": "13"})["body_size"] == 13)

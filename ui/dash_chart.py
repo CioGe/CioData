@@ -49,10 +49,22 @@ def series_color(spec, i):
     return _hex(colors.get(f"s{i}"), DEFAULT_PALETTE[i % len(DEFAULT_PALETTE)])
 
 
-def item_color(spec, i, j):
-    """第 i 个系列第 j 个元素的颜色：元素色 > 系列色 > 色板。"""
+def default_item_color(k, i, j):
+    """没有用户配色时，第 i 个系列第 j 个元素该用什么颜色。
+
+    k = 系列数。**单系列按元素走色板**（一根柱子一个颜色），否则整张图
+    会是一片同色靛蓝，读不出「哪个分类是哪个」；多系列时按系列取色，
+    同一系列内部保持同色、靠图例区分——多系列再逐元素乱配才真的看不懂。
+    """
+    if k <= 1:
+        return DEFAULT_PALETTE[j % len(DEFAULT_PALETTE)]
+    return DEFAULT_PALETTE[i % len(DEFAULT_PALETTE)]
+
+
+def item_color(spec, i, j, k=1):
+    """第 i 个系列第 j 个元素的颜色：元素色 > 系列色 > 默认（按 k 判断）。"""
     colors = spec.get("colors") or {}
-    return _hex(colors.get(f"i{j}"), series_color(spec, i))
+    return _hex(colors.get(f"i{j}"), default_item_color(k, i, j))
 
 
 def body_size(spec):
@@ -60,6 +72,67 @@ def body_size(spec):
         return max(5, min(28, int(spec.get("body_size") or DEFAULT_BODY_SIZE)))
     except Exception:
         return DEFAULT_BODY_SIZE
+
+
+# ---------- 数据标注（数值标签） ----------
+DEFAULT_LABEL_PAD = 6      # 默认离柱子顶端 6pt
+MAX_LABELS = 40            # 超过就不画：宁可没有，也不要糊成一团
+
+
+def label_spec(spec):
+    """把 spec["labels"] 洗成可靠结构。
+
+    show     是否画数值标注
+    size     标注字号（0 = 跟随图内文字字号 - 1）
+    offsets  {"i{j}": [dx, dy]} —— 拖动过的位置，单位是 pt（偏移点）
+    """
+    raw = spec.get("labels")
+    raw = raw if isinstance(raw, dict) else {}
+    offsets = raw.get("offsets")
+    if not isinstance(offsets, dict):
+        offsets = {}
+    try:
+        size = int(raw.get("size") or 0)
+    except Exception:
+        size = 0
+    return {"show": bool(raw.get("show", True)), "size": size, "offsets": offsets}
+
+
+def label_size(spec):
+    ls = label_spec(spec)
+    if ls["size"] > 0:
+        return max(5, min(28, ls["size"]))
+    return max(6, body_size(spec) - 1)
+
+
+def label_offset(spec, key):
+    """某个标注的偏移（pt）；没拖过就用默认的正上方 6pt。"""
+    val = label_spec(spec)["offsets"].get(key)
+    try:
+        return float(val[0]), float(val[1])
+    except Exception:
+        return 0.0, float(DEFAULT_LABEL_PAD)
+
+
+def _draw_labels(ax, items, spec, color):
+    """画数值标注；items = [(x, y, 文本, 键)]，键形如 i3（第 0 系列第 3 个元素）。"""
+    if not items or len(items) > MAX_LABELS:
+        return []
+    ls = label_size(spec)
+    out = []
+    for xv, yv, txt, key in items:
+        dx, dy = label_offset(spec, key)
+        try:
+            t = ax.annotate(
+                txt, xy=(xv, yv), xytext=(dx, dy), textcoords="offset points",
+                ha="center", va="bottom", fontsize=ls, color=color,
+                annotation_clip=False,
+            )
+            t.set_gid(key)
+            out.append(t)
+        except Exception:
+            pass
+    return out
 
 
 def title_size(spec):
@@ -142,12 +215,20 @@ def draw_chart(ax, fig, data, spec, style=None):
         vals = [v for _i, v in pairs]
         labels = [x[i] if i < len(x) else str(i) for i, _v in pairs]
         cols = [item_color(spec, 0, i) for i, _v in pairs]
+        show = label_spec(spec)["show"]
         ax.grid(False)
-        ax.pie(
-            vals, labels=labels, autopct="%1.0f%%",
+        wedges, _texts, autotexts = ax.pie(
+            vals, labels=labels,
+            autopct=("%1.0f%%" if show else None),
             textprops={"fontsize": fs, "color": fg,
                        **({"family": font} if font else {})},
             colors=cols, startangle=90, counterclock=False)
+        # 百分比跟着「标注字号」走：扇区小的时候大字号会互相压住，得能调小
+        for t in autotexts or []:
+            try:
+                t.set_fontsize(label_size(spec))
+            except Exception:
+                pass
         # 扇区按顺序打上标记，配置窗口据此知道用户点的是哪一块
         for j, wedge in enumerate(ax.patches):
             wedge.set_gid(f"s0|i{j}")
@@ -173,6 +254,10 @@ def draw_chart(ax, fig, data, spec, style=None):
     if n == 0:
         raise ValueError("no categories")
 
+    # 数值标注：柱/折线都画，位置可被用户在预览里拖开（spec.labels.offsets）
+    show_labels = label_spec(spec)["show"]
+    label_items = []          # [(x, y, 文本, 键)]
+
     if ctype == "line":
         for i, s in enumerate(series):
             ln, = ax.plot(range(n), s["values"], marker="o",
@@ -180,6 +265,11 @@ def draw_chart(ax, fig, data, spec, style=None):
                           linewidth=1.6, color=series_color(spec, i),
                           label=s["name"])
             ln.set_gid(f"s{i}")
+            for j, v in enumerate(s["values"]):
+                if v is None or v != v:
+                    continue
+                # 标注的键带系列号：多系列时 i{j} 会重复，位置就串了
+                label_items.append((j, v, _short(v, lang), f"l{i}.{j}"))
         ax.set_xticks(range(n))
     else:  # bar
         import numpy as np
@@ -188,12 +278,28 @@ def draw_chart(ax, fig, data, spec, style=None):
         base = np.arange(n)
         for i, s in enumerate(series):
             vals = [0 if v is None else v for v in s["values"]]
-            cols = [item_color(spec, i, j) for j in range(len(vals))]
-            bars = ax.bar(base + (i - (k - 1) / 2) * width, vals, width=width * 0.92,
+            cols = [item_color(spec, i, j, k) for j in range(len(vals))]
+            xpos = base + (i - (k - 1) / 2) * width
+            bars = ax.bar(xpos, vals, width=width * 0.92,
                           color=cols, label=s["name"])
             for j, bar in enumerate(bars):
                 bar.set_gid(f"s{i}|i{j}")
+            for j, v in enumerate(s["values"]):
+                if v is None or v != v:
+                    continue
+                label_items.append((float(xpos[j]), v, _short(v, lang),
+                                    f"l{i}.{j}"))
         ax.set_xticks(base)
+
+    if show_labels and label_items:
+        _draw_labels(ax, label_items, spec, fg)
+        # 顶到框顶的那根柱子，标注会顶出坐标区；给顶部留一成余量
+        try:
+            lo, hi = ax.get_ylim()
+            if lo >= 0:
+                ax.set_ylim(lo, hi + (hi - lo) * 0.10)
+        except Exception:
+            pass
 
     labels = [str(v) for v in x]
     rot = 35 if len(labels) > 10 else 0

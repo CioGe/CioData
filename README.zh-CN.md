@@ -40,7 +40,7 @@ git clone <your-fork-or-this-repo>
 cd CioData
 python launcher.py             # 自动创建 .venv、装依赖（多镜像回退）后启动
 # 或直接双击 run.bat（Windows）
-python selfcheck.py            # 核心逻辑自检（399 项）
+python selfcheck.py            # 核心逻辑自检（430 项）
 ```
 
 `launcher.py` 使用**本机 Python**（推荐 3.12；3.9–3.12 均可，`customtkinter` 在 3.12 上最稳），自动创建本地 `.venv`、按 `requirements.txt` 安装依赖（清华/阿里/官方镜像自动回退），然后启动应用。
@@ -133,7 +133,9 @@ python selfcheck.py            # 核心逻辑自检（399 项）
 - **排序 / Top N / 筛选**：按值升序或降序，只取前 N 项，可叠加维度筛选
 - **图例分组**：Legend 选一列后自动拆成多系列
 - **不会画出坏图**：散点图需要数值轴，选到文本列会明确报错；饼图只取第一个系列，并在提示里说明
+- **默认一个数据一个颜色**：单系列柱状 / 饼图按元素走色板（五根柱子五种色），多系列按系列取色并靠图例区分；导出的 PPT 用同一套色板，不会导出去又变回一片蓝
 - **实时预览与逐元素上色**：配置框底部直接画出真图，改一项 0.1 秒内重画；点柱子 / 扇区 / 折线即可选中该元素，用色板、`#RRGGBB` 或系统取色器指定颜色（单系列改单个元素，多系列改整个系列）
+- **数值标注可调可拖**：柱顶数字 / 饼图百分比默认就画着，可一键关掉；字号「自动」跟随图内文字（−1）也可固定 6–18 号；**在预览里拖动数字就能挪位置**，位置随布局保存，拖乱了「复位位置」一键退回；单张图超过 40 个元素时自动不画，宁可没有也不糊成一团
 - **样式可配**：标题位置（居左 / 居中 / 居右）、标题字体与字号、图内文字字体与字号
 
 **布局持久化**：所有组件的位置、尺寸、配置（纯 JSON，不含任何界面对象）存在 `settings.json` 的 `dashboard_layout`，关掉再开原样恢复。语言切换或主题切换重建界面时也会先快照再还原。
@@ -172,7 +174,9 @@ python selfcheck.py            # 核心逻辑自检（399 项）
 
 ### 新增：运行日志（Run Log）
 
-AI 面板顶部可切「对话 / 日志」。每次提问生成一条 Run，按 Step 线性折叠记录：语义层快照 → 组装 Prompt → LLM 意图识别 → JSON 校验 → SQL 编译 → 只读校验；兜底时记录触发原因与兜底提示词。点卡片标题展开看完整输入 / 输出，长文本默认收起但不截断。
+AI 面板顶部可切「对话 / 日志」。每次提问生成一条 Run，按 Step 线性折叠记录：语义层快照 → **候选口径**（真正塞进提示词的选项原文）→ 组装 Prompt → LLM 意图识别（含模型**原始返回**）→ JSON 校验（意图 JSON 缩进排版）→ SQL 编译 → 只读校验；兜底时记录触发原因与兜底提示词。点卡片标题展开看完整输入 / 输出，长文本默认收起但不截断。
+
+**边跑边出**：卡片在提问瞬间就出现，每走完一步就地刷新（徽标先是「生成中」，跑完换成「SQL 编译」或「兜底」），卡住时能立刻看出停在哪个环节；标题第二行是 `6 步 · 829 ms`。**展开的步骤刷新后仍然展开**，不会被实时刷新合上。
 
 日志**只存内存**，关掉程序即清空，不写 `settings.json`、不落文件，也不会记录 API Key / Token。
 
@@ -240,7 +244,7 @@ CioData/
 ├── session.py           # 会话快照校验 / 数据源探测 / 重新读取
 ├── project.py           # .cioproj 项目存档：zip(data.csv + layout.json + meta.json)，不依赖 UI
 ├── semantic_layer.py    # YAML 加载 / 意图校验 / 确定性 SQL 编译
-├── i18n.py              # 中英文界面字符串（381 键全量配对）
+├── i18n.py              # 中英文界面字符串（389 键全量配对）
 ├── data_loader.py       # Excel/CSV/Databricks 加载
 ├── sql_engine.py        # SQLite 内存引擎 + 只读校验 + 超时保护
 ├── charting.py          # 图表引擎：列类型画像 / 智能选图 / 生成 Figure
@@ -253,15 +257,15 @@ CioData/
 │   ├── workspace.py     # SQL 编辑器 + 结果表格
 │   ├── dashboard_page.py    # 展示页：16:9 画布 + 虚线网格 + 拖拽缩放 + 组件托管
 │   ├── dashboard_dialogs.py # 展示页配置框：图表 / 透视表 / 数值 / 多选（含实时预览与配色）
-│   ├── dash_chart.py    # 卡片与预览共用的图表画法（含逐元素配色）
+│   ├── dash_chart.py    # 卡片与预览共用的图表画法（含逐元素配色、数值标注）
 │   ├── appicon.py       # 接管标题栏图标（替换掉 customtkinter 自带 logo）
 │   ├── chat_panel.py    # AI 对话 + 语义层入口 + 对话/日志 Tab
-│   ├── run_log_view.py  # 运行日志折叠卡片
+│   ├── run_log_view.py  # 运行日志折叠卡片（运行中实时刷新、保留展开态）
 │   ├── sql_snippets.py  # SQL 语句 DIY 存储（默认 10 槽位，可增减）
 │   ├── sql_editor.py    # 行号 + 高亮编辑器
 │   ├── data_table.py    # 分页排序表格
 │   └── ...
-├── selfcheck.py         # 自检（399 项）
+├── selfcheck.py         # 自检（430 项）
 ├── generate_sample.py   # 中文示例数据生成
 ├── generate_sample_en.py# 英文示例数据生成
 ├── assets/              # 图标 + README 截图（screenshot*.png）

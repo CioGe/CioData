@@ -67,9 +67,8 @@ class ChatPanel(ctk.CTkFrame):
         )
         self.tab_bar.pack(fill="x", padx=14, pady=(2, 6))
 
-        # ---------- 两个内容层叠放 ----------
+        # ---------- 两个内容层叠放（先建后 pack，见下方「pack 顺序」） ----------
         panes = ctk.CTkFrame(self, fg_color="transparent")
-        panes.pack(fill="both", expand=True)
         panes.grid_rowconfigure(0, weight=1)
         panes.grid_columnconfigure(0, weight=1)
 
@@ -86,9 +85,11 @@ class ChatPanel(ctk.CTkFrame):
         self._apply_tab()
 
         # ---------- 输入区 ----------
-        HLine(self).pack(fill="x", padx=14)
+        # pack 顺序 = 抢空间的优先顺序：先入队的先拿到空间，最后入队的在
+        # 窗口不够高时被裁掉。所以输入区必须**先**以 side="bottom" 占住底部，
+        # 再让消息区 expand 吃剩余高度 —— 否则小屏上输入框会被压成 1px。
         input_bar = ctk.CTkFrame(self, fg_color="transparent")
-        input_bar.pack(fill="x", padx=14, pady=10)
+        input_bar.pack(fill="x", padx=14, pady=10, side="bottom")
         self.input = ctk.CTkTextbox(
             input_bar, height=64, wrap="word", font=self._fonts.body,
             fg_color=T.SURFACE_2, border_width=1, border_color=T.BORDER,
@@ -105,6 +106,17 @@ class ChatPanel(ctk.CTkFrame):
                                       command=self._send, width=72, height=28)
         self.send_btn.pack(side="right")
 
+        # 分隔线：紧贴在输入区上方（同样从底部开始堆，所以后 pack）
+        HLine(self).pack(fill="x", padx=14, side="bottom")
+
+        # 最后才让消息区吃掉剩余高度：窗口再矮也只是对话区变窄，
+        # 输入框与发送按钮始终在。
+        panes.pack(fill="both", expand=True)
+
+        # CTkSegmentedButton 建好后不会自动选中任何一项（_current_value = ""），
+        # 两块都会画成未选中的灰底 —— 看起来像「两个都没开」。这里显式选上当前 Tab。
+        self.set_tab(self.current_tab)
+
         self.render_log()
 
     # ---------- 内部 ----------
@@ -120,11 +132,16 @@ class ChatPanel(ctk.CTkFrame):
             self._on_tab_changed(self.current_tab)
 
     def _apply_tab(self):
+        # 注意：RunLogView 是 CTkScrollableFrame，它把 pack/grid/lift 代理到内部的
+        # _parent_frame，但**没有**代理 tkraise —— 用 tkraise 只会把 canvas 里的
+        # 那个 Frame 提上来，屏幕上一点变化都没有（「点了日志还是对话」就是这么来的）。
         try:
             if self.current_tab == "run":
-                self.log_view.tkraise()
+                self.log_view.lift()
+                self.chat_area.lower()
             else:
-                self.chat_area.tkraise()
+                self.chat_area.lift()
+                self.log_view.lower()
         except Exception:
             pass
 

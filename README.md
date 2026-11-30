@@ -40,7 +40,7 @@ git clone <your-fork-or-this-repo>
 cd CioData
 python launcher.py             # auto-creates .venv, installs deps (mirror fallback), then runs
 # or: double-click run.bat (Windows)
-python selfcheck.py            # core self-checks (399 items)
+python selfcheck.py            # core self-checks (430 items)
 ```
 
 `launcher.py` uses your **system Python** (3.9–3.12 recommended; 3.12 best for `customtkinter`), creates a local `.venv`, installs `requirements.txt` with mirror fallback, and starts the app.
@@ -133,7 +133,9 @@ Every column offered in those dialogs is **exactly what the Data page is showing
 - **Sort / Top N / Filters**: ascending or descending by value, top N only, stackable dimension filters
 - **Legend grouping**: pick a Legend column and the chart splits into series automatically
 - **Never draws a broken chart**: scatter requires numeric axes and says so when you pick a text column; pie uses only the first series and mentions it in the hint
+- **One colour per data point by default**: a single-series bar / pie walks the palette element by element (five bars, five colours), while multiple series take one colour each and rely on the legend. The exported PPT uses the same palette instead of falling back to PowerPoint blue
 - **Live preview + per-element colors**: the dialog paints the real chart and repaints within ~0.1 s of any change; click a bar / slice / line to select it, then use a swatch, `#RRGGBB`, or the system picker (single series recolors that element, multiple series recolors the whole series)
+- **Adjustable, draggable value labels**: numbers above bars (percentages on a pie) are drawn by default and can be switched off; the size is "Auto" (body font − 1) or a pinned 6–18; **drag a number in the preview** to move it and the position is saved with the layout, with *Reset positions* to undo; above 40 elements per chart no labels are drawn — better none than a pile
 - **Style options**: title alignment (left / center / right), title font and size, in-chart text font and size
 
 **Layout persistence.** Tile positions, sizes and configs (plain JSON, no UI objects) live in `settings.json` → `dashboard_layout` and come back on restart. Switching language or theme snapshots and restores the layout too.
@@ -172,7 +174,9 @@ A `semantic_layer.example.yaml` skeleton ships with the app (placeholders only, 
 
 ### New: Run Log
 
-Switch between "Chat" and "Run Log" with the segmented control at the top of the AI panel. Each question produces one Run with linear, collapsible steps: semantic snapshot → build prompt → LLM intent → JSON validation → SQL compilation → read-only check (fallback runs record the trigger and fallback prompt). Click a step to reveal its full input / output; long text stays collapsed but is never truncated.
+Switch between "Chat" and "Run Log" with the segmented control at the top of the AI panel. Each question produces one Run with linear, collapsible steps: semantic snapshot → **candidate options** (the exact option text that goes into the prompt) → build prompt → LLM intent (including the **raw model reply**) → JSON validation (intent JSON indented) → SQL compilation → read-only check (fallback runs record the trigger and fallback prompt). Click a step to reveal its full input / output; long text stays collapsed but is never truncated.
+
+**Cards stream in while the run is still going**: each finished step refreshes its card in place, the badge reads "Running" until the run ends (then "SQL compiled" or "Fallback"), and the second header line shows `6 steps · 829 ms` — so a stall tells you exactly where it stopped. Steps you expanded **stay expanded** across those refreshes.
 
 Logs are **memory-only** — closing the app clears them. Nothing is written to `settings.json` or disk, and no API keys or tokens are ever recorded.
 
@@ -239,7 +243,7 @@ CioData/
 ├── session.py           # session snapshot validation / source probe / re-read
 ├── project.py           # .cioproj archive: zip(data.csv + layout.json + meta.json), UI-free
 ├── semantic_layer.py    # YAML load / intent validation / deterministic SQL compile
-├── i18n.py              # zh/en UI strings (381 fully-paired keys)
+├── i18n.py              # zh/en UI strings (389 fully-paired keys)
 ├── data_loader.py       # Excel/CSV/Databricks loading
 ├── sql_engine.py        # in-memory SQLite engine + read-only checks + timeout
 ├── charting.py          # chart engine: column profiling, smart defaults, Figure building
@@ -252,15 +256,15 @@ CioData/
 │   ├── workspace.py     # SQL editor + results table
 │   ├── dashboard_page.py    # dashboard: 16:9 canvas + dashed grid + drag/resize + tile host
 │   ├── dashboard_dialogs.py # dashboard dialogs: chart / pivot / value / multi-pick (live preview + colors)
-│   ├── dash_chart.py    # shared chart painter for tiles and the preview (per-element colors)
+│   ├── dash_chart.py    # shared chart painter for tiles and preview (per-element colors, value labels)
 │   ├── appicon.py       # takes over the title-bar icon (drops customtkinter's logo)
 │   ├── chat_panel.py    # AI chat + semantic entry + chat/log tabs
-│   ├── run_log_view.py  # collapsible run-log cards
+│   ├── run_log_view.py  # collapsible run-log cards (live refresh, keeps expansion)
 │   ├── sql_snippets.py  # SQL snippet storage (10 slots by default, adjustable)
 │   ├── sql_editor.py    # line-numbered highlighted editor
 │   ├── data_table.py    # paginated sortable table
 │   └── ...
-├── selfcheck.py         # core self-checks (399 items)
+├── selfcheck.py         # core self-checks (430 items)
 ├── generate_sample.py   # Chinese sample-data generator
 ├── generate_sample_en.py# English sample-data generator
 ├── assets/              # icon + README screenshots (screenshot*.png)
