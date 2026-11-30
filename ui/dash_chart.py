@@ -14,6 +14,9 @@ spec 里与外观相关的字段（都可缺省）：
                s{i} = 第 i 个系列的默认色；i{j} = 第 j 个元素的色（盖过系列色）
   labels       {"show": bool, "size": 0|5..28, "offsets": {"l0.2": [dx, dy]}}
                数值标注：是否显示 / 字号（0 = 跟随图内文字 −1）/ 拖动后的位置（pt）
+  cats         {"size": 0|5..28, "offsets": {"c0.2": [dx, dy]}}
+               分类文字（饼图外圈标签、柱折线的 x 轴分类名）：字号（0 = 跟随
+               图内文字）/ 拖动后的位置（pt，叠在 transform 上，不改布局）
 """
 
 from __future__ import annotations
@@ -156,6 +159,62 @@ def _draw_labels(ax, items, spec, color, va="bottom"):
     return out
 
 
+# ---------- 分类文字（饼图外圈标签 / 柱折线的 x 轴分类名） ----------
+# 和数值标注是两套东西：数值标注是我们自己 annotate 出来的，动 set_position 就行；
+# 分类文字由 matplotlib 自己摆（饼图 labeldistance、轴刻度），动 set_position 没用，
+# 下次 draw 还会被拉回去。所以这里改成「叠一个 pt 偏移 transform」——位置照旧由
+# matplotlib 算，抬手只改偏移量，既不破坏布局也不会跟坐标系脱节。
+def cat_spec(spec):
+    """spec["cats"] 洗成 {"size": int, "offsets": {}}；size=0 表示跟随图内字号。"""
+    raw = spec.get("cats")
+    raw = raw if isinstance(raw, dict) else {}
+    offs = raw.get("offsets")
+    if not isinstance(offs, dict):
+        offs = {}
+    try:
+        size = int(raw.get("size") or 0)
+    except Exception:
+        size = 0
+    return {"size": size, "offsets": offs}
+
+
+def cat_size(spec):
+    cs = cat_spec(spec)
+    if cs["size"] > 0:
+        return max(5, min(28, cs["size"]))
+    return body_size(spec)
+
+
+def cat_offset(spec, key):
+    val = cat_spec(spec)["offsets"].get(key)
+    try:
+        return float(val[0]), float(val[1])
+    except Exception:
+        return 0.0, 0.0
+
+
+def cat_apply(text, dx, dy, base=None):
+    """把 pt 偏移叠加到分类文字的 transform 上；返回它原本的 transform。
+
+    base 传进来时可以避免「连续拖动把偏移累加」——调用方在按下时记一次原始
+    transform，之后每次移动都从它重新叠。
+    """
+    from matplotlib.transforms import ScaledTranslation
+    b = base if base is not None else text.get_transform()
+    try:
+        text.set_transform(b + ScaledTranslation(
+            dx / 72.0, dy / 72.0, text.figure.dpi_scale_trans))
+    except Exception:
+        pass
+    return b
+
+
+def apply_cat_offset(text, spec, key, base=None):
+    """按 spec["cats"]["offsets"] 给分类文字归位（每次重画时调一次）。"""
+    dx, dy = cat_offset(spec, key)
+    return cat_apply(text, dx, dy, base)
+
+
 def title_size(spec):
     try:
         return max(6, min(40, int(spec.get("title_size") or DEFAULT_TITLE_SIZE)))
@@ -240,15 +299,30 @@ def draw_chart(ax, fig, data, spec, style=None):
         ax.grid(False)
         # 百分比不走 autopct：autopct 生成的文字没有 gid、位置也由 matplotlib
         # 自己算，用户拖不动。这里改成自己的 annotate，和柱/折线同一套标注机制。
+        _before = list(ax.texts)
         _res = ax.pie(
             vals, labels=labels, autopct=None,
             textprops={"fontsize": fs, "color": fg,
                        **({"family": font} if font else {})},
             colors=cols, startangle=90, counterclock=False)
-        wedges = _res[0]        # autopct=None 时只返回 (wedges, texts)
+        wedges = getattr(_res, "wedges", None)
+        if wedges is None:      # 老版本返回元组 (wedges, texts[, autotexts])
+            wedges = _res[0]
+        # pie 的标签文字各版本归属不一样（3.11 的 PieContainer.texts 是空壳，
+        # 真正的 Text 直接进了 ax.texts），用「调用前后差集」最稳。
+        cat_texts = [t for t in ax.texts if t not in _before]
         # 扇区按顺序打上标记，配置窗口据此知道用户点的是哪一块
         for j, wedge in enumerate(ax.patches):
             wedge.set_gid(f"s0|i{j}")
+        # 分类名（外圈文字）：可单独调字号、可拖动
+        _csz = cat_size(spec)
+        for j, t in enumerate(cat_texts):
+            try:
+                t.set_gid(f"c0.{j}")
+                t.set_fontsize(_csz)
+                apply_cat_offset(t, spec, f"c0.{j}")
+            except Exception:
+                pass
         ax.axis("equal")
         if show:
             total = float(sum(vals)) or 1.0
@@ -353,4 +427,16 @@ def draw_chart(ax, fig, data, spec, style=None):
         fig.tight_layout(pad=0.6)
     except Exception:
         pass
+
+    # x 轴分类名：可单独调字号、可拖动（位置仍由 axis 摆，只叠一个 pt 偏移）
+    _cat = cat_spec(spec)
+    for j, lb in enumerate(ax.get_xticklabels()):
+        try:
+            key = f"c{j}"
+            lb.set_gid(key)
+            if _cat["size"] > 0:
+                lb.set_fontsize(cat_size(spec))
+            apply_cat_offset(lb, spec, key)
+        except Exception:
+            pass
     return ax

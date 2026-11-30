@@ -748,8 +748,19 @@ class ChartConfigDialog(ModalDialog):
         self.label_size_menu = self.combo(
             bar, sizes,
             str(cur) if cur > 0 else i18n.t("dash.label.auto"),
-            command=self._on_label_size, width=76, height=26)
+            command=self._on_label_size, width=72, height=26)
         self.label_size_menu.pack(side="left")
+
+        # 分类文字（饼图外圈名 / x 轴分类名）的字号，和上面的数值标注分开
+        cspec = DC.cat_spec(self._spec)
+        ctk.CTkLabel(bar, text=i18n.t("dash.label.cat"), font=self._fonts.small,
+                     text_color=T.TEXT_2).pack(side="left", padx=(12, 4))
+        ccur = cspec["size"]
+        self.cat_size_menu = self.combo(
+            bar, sizes,
+            str(ccur) if ccur > 0 else i18n.t("dash.label.auto"),
+            command=self._on_cat_size, width=72, height=26)
+        self.cat_size_menu.pack(side="left")
 
         SubtleButton(bar, text=i18n.t("dash.label.reset"),
                      command=self._reset_label_pos, width=76, height=26).pack(
@@ -779,9 +790,31 @@ class ChartConfigDialog(ModalDialog):
                 labels.pop("size", None)
         self._refresh()
 
+    # ---------- 分类文字（饼图外圈名 / x 轴分类名） ----------
+    def _cats_dict(self):
+        cats = self._spec.get("cats")
+        if not isinstance(cats, dict):
+            cats = {}
+            self._spec["cats"] = cats
+        return cats
+
+    def _on_cat_size(self, value):
+        cats = self._cats_dict()
+        if value == i18n.t("dash.label.auto"):
+            cats.pop("size", None)
+        else:
+            try:
+                cats["size"] = int(value)
+            except Exception:
+                cats.pop("size", None)
+        self._refresh()
+
     def _reset_label_pos(self):
-        labels = self._labels_dict()
-        labels.pop("offsets", None)
+        """「复位位置」把数值标注和分类文字的拖动一起退回原位。"""
+        self._labels_dict().pop("offsets", None)
+        cats = self._spec.get("cats")
+        if isinstance(cats, dict):
+            cats.pop("offsets", None)
         self._refresh()
 
     def _schedule_preview(self):
@@ -929,10 +962,20 @@ class ChartConfigDialog(ModalDialog):
             rend = ax.figure.canvas.get_renderer()
         except Exception:
             return None
-        for t in getattr(ax, "texts", []):
-            if not str(t.get_gid() or "").startswith("l"):
-                continue          # 只有数值标注（gid = l{系列}.{序号}）能拖
+        # 数值标注（ax.texts，gid=l…）和分类文字（饼图外圈同样在 texts 里，
+        # 轴刻度则在 ax.xaxis 里，gid=c…）都要能被按住
+        cands = list(getattr(ax, "texts", []))
+        try:
+            cands += list(ax.get_xticklabels())
+        except Exception:
+            pass
+        for t in cands:
+            gid = str(t.get_gid() or "")
+            if not (gid.startswith("l") or gid.startswith("c")):
+                continue          # 只认数值标注 l… 与分类文字 c…
             try:
+                if not str(t.get_text() or "").strip():
+                    continue
                 bb = t.get_window_extent(renderer=rend).expanded(1.6, 1.9)
                 if bb.contains(event.x, event.y):
                     return t
@@ -941,13 +984,21 @@ class ChartConfigDialog(ModalDialog):
         return None
 
     def _on_preview_press(self, event):
-        """按在标注上 → 进入拖动状态，交给 _on_preview_motion 跟手。"""
+        """按在标注/分类文字上 → 进入拖动状态，交给 _on_preview_motion 跟手。"""
         t = self._hit_label(event)
         if t is None:
             return False
-        dx, dy = DC.label_offset(self._spec, t.get_gid())
-        self._drag = {"text": t, "key": t.get_gid(),
-                      "x": event.x, "y": event.y, "dx": dx, "dy": dy}
+        key = str(t.get_gid())
+        if key.startswith("c"):
+            # 分类文字的位置由 matplotlib 管，只能叠 transform 偏移；
+            # 记下原始 transform，连续拖动才不会越拖越远
+            dx, dy = DC.cat_offset(self._spec, key)
+            base = t.get_transform()
+        else:
+            dx, dy = DC.label_offset(self._spec, key)
+            base = None
+        self._drag = {"text": t, "key": key, "x": event.x, "y": event.y,
+                      "dx": dx, "dy": dy, "base": base}
         return True
 
     def _on_preview_motion(self, event):
@@ -963,7 +1014,10 @@ class ChartConfigDialog(ModalDialog):
         dy = d["dy"] + (event.y - d["y"]) * 72.0 / dpi
         d["cur"] = (dx, dy)
         try:
-            d["text"].set_position((dx, dy))
+            if str(d["key"]).startswith("c"):
+                DC.cat_apply(d["text"], dx, dy, d.get("base"))
+            else:
+                d["text"].set_position((dx, dy))
             self._pv_canvas.draw_idle()
         except Exception:
             pass
@@ -973,7 +1027,8 @@ class ChartConfigDialog(ModalDialog):
         self._drag = None
         if not d or "cur" not in d:
             return
-        labels = self._labels_dict()
+        labels = self._labels_dict() if not str(d["key"]).startswith("c") \
+            else self._cats_dict()
         offs = labels.get("offsets")
         if not isinstance(offs, dict):
             offs = {}
@@ -1175,6 +1230,10 @@ class ChartConfigDialog(ModalDialog):
         spec["label"] = self.name_entry.get().strip()
         spec["filters"] = [f for f in (spec.get("filters") or []) if f.get("values")]
         spec["values"] = [v for v in (spec.get("values") or []) if v.get("column")]
+        # 没调过分类字号、也没拖过分类文字，就别往 layout.json 里塞空壳
+        cats = spec.get("cats")
+        if isinstance(cats, dict) and not cats.get("size") and not cats.get("offsets"):
+            spec.pop("cats", None)
         spec.update(DB.style_of(spec))
         return spec
 

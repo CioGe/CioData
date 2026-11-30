@@ -40,7 +40,7 @@ git clone <your-fork-or-this-repo>
 cd CioData
 python launcher.py             # auto-creates .venv, installs deps (mirror fallback), then runs
 # or: double-click run.bat (Windows)
-python selfcheck.py            # core self-checks (436 items)
+python selfcheck.py            # core self-checks (446 items)
 ```
 
 `launcher.py` uses your **system Python** (3.9–3.12 recommended; 3.12 best for `customtkinter`), creates a local `.venv`, installs `requirements.txt` with mirror fallback, and starts the app.
@@ -135,7 +135,7 @@ Every column offered in those dialogs is **exactly what the Data page is showing
 - **Never draws a broken chart**: scatter requires numeric axes and says so when you pick a text column; pie uses only the first series and mentions it in the hint
 - **One colour per data point by default**: a single-series bar / pie walks the palette element by element (five bars, five colours), while multiple series take one colour each and rely on the legend. The exported PPT uses the same palette instead of falling back to PowerPoint blue
 - **Live preview + per-element colors**: the dialog paints the real chart and repaints within ~0.1 s of any change; click a bar / slice / line to select it, then use a swatch, `#RRGGBB`, or the system picker (single series recolors that element, multiple series recolors the whole series)
-- **Adjustable, draggable value labels**: numbers above bars (percentages on a pie) are drawn by default and can be switched off; the size is "Auto" (body font − 1) or a pinned 6–18; **drag a number in the preview** to move it — bars, lines and pie percentages alike — and the position is saved with the layout, with *Reset positions* to undo; above 40 elements per chart no labels are drawn — better none than a pile
+- **Adjustable, draggable labels**: numbers above bars and percentages on a pie are drawn by default and can be switched off (size "Auto" = body font − 1, or a pinned 6–18); **drag a number or a category name in the preview** to move it — bars, lines, pie percentages, pie rim labels and x-axis ticks alike — with a separate *Category size* for the names; positions are saved with the layout and *Reset positions* undoes them; above 40 elements per chart no numbers are drawn — better none than a pile
 - **Style options**: title alignment (left / center / right), title font and size, in-chart text font and size
 
 **Layout persistence.** Tile positions, sizes and configs (plain JSON, no UI objects) live in `settings.json` → `dashboard_layout` and come back on restart. Switching language or theme snapshots and restores the layout too.
@@ -243,7 +243,7 @@ CioData/
 ├── session.py           # session snapshot validation / source probe / re-read
 ├── project.py           # .cioproj archive: zip(data.csv + layout.json + meta.json), UI-free
 ├── semantic_layer.py    # YAML load / intent validation / deterministic SQL compile
-├── i18n.py              # zh/en UI strings (389 fully-paired keys)
+├── i18n.py              # zh/en UI strings (390 fully-paired keys)
 ├── data_loader.py       # Excel/CSV/Databricks loading
 ├── sql_engine.py        # in-memory SQLite engine + read-only checks + timeout
 ├── charting.py          # chart engine: column profiling, smart defaults, Figure building
@@ -264,7 +264,7 @@ CioData/
 │   ├── sql_editor.py    # line-numbered highlighted editor
 │   ├── data_table.py    # paginated sortable table
 │   └── ...
-├── selfcheck.py         # core self-checks (436 items)
+├── selfcheck.py         # core self-checks (446 items)
 ├── generate_sample.py   # Chinese sample-data generator
 ├── generate_sample_en.py# English sample-data generator
 ├── assets/              # icon + README screenshots (screenshot*.png)

@@ -1197,12 +1197,15 @@ def main():
     _f5 = _MFig(figsize=(4, 3))
     _a5 = _f5.add_subplot(111)
     _dc.draw_chart(_a5, _f5, _pdata, {"ctype": "pie"}, {})
-    _pgids = [t.get_gid() for t in _a5.texts if t.get_gid()]
+    _pgids = [t.get_gid() for t in _a5.texts
+              if str(t.get_gid() or "").startswith("l")]
     check("饼图百分比标注带可拖动标记（gid）",
           _pgids == ["l0.0", "l0.1", "l0.2"], _pgids)
     check("饼图百分比文本是百分数",
-          all(t.get_text().endswith("%") for t in _a5.texts if t.get_gid()),
-          [t.get_text() for t in _a5.texts if t.get_gid()])
+          all(t.get_text().endswith("%") for t in _a5.texts
+              if str(t.get_gid() or "").startswith("l")),
+          [t.get_text() for t in _a5.texts
+           if str(t.get_gid() or "").startswith("l")])
     check("饼图标注默认不额外上移（居扇区中心）",
           _dc.label_default_pad({"ctype": "pie"}) == 0.0
           and _dc.label_offset({"ctype": "pie"}, "l0.0") == (0.0, 0.0),
@@ -1222,8 +1225,75 @@ def main():
     _a7 = _f7.add_subplot(111)
     _dc.draw_chart(_a7, _f7, _pdata, {"ctype": "pie", "labels": {"show": False}}, {})
     check("饼图关掉显示后不画百分比",
-          not [t for t in _a7.texts if t.get_gid()],
+          not [t for t in _a7.texts if str(t.get_gid() or "").startswith("l")],
           [t.get_text() for t in _a7.texts])
+
+    # ---------- 13.2c 分类文字（饼图外圈名 / x 轴分类名）也能拖、能调字号 ----------
+    _cgids = [t.get_gid() for t in _a5.texts
+              if str(t.get_gid() or "").startswith("c")]
+    check("饼图外圈分类名带可拖动标记（gid）",
+          _cgids == ["c0.0", "c0.1", "c0.2"], _cgids)
+
+    _f8 = _MFig(figsize=(4, 3))
+    _a8 = _f8.add_subplot(111)
+    _dc.draw_chart(_a8, _f8, _fake, {"ctype": "bar"}, {})
+    _bgids = [t.get_gid() for t in _a8.get_xticklabels()]
+    check("柱状图 x 轴分类名带可拖动标记（gid）",
+          _bgids == ["c0", "c1", "c2"], _bgids)
+
+    check("分类字号缺省跟随图内文字字号",
+          _dc.cat_size({}) == _dc.body_size({}),
+          (_dc.cat_size({}), _dc.body_size({})))
+    check("分类字号显式取值生效并夹回范围",
+          _dc.cat_size({"cats": {"size": 13}}) == 13
+          and _dc.cat_size({"cats": {"size": 99}}) <= 28)
+    check("分类文字缺省不偏移",
+          _dc.cat_offset({}, "c0") == (0.0, 0.0)
+          and _dc.cat_offset({"cats": {"offsets": {"c0": [12, -5]}}}, "c0")
+          == (12.0, -5.0))
+
+    _f9 = _MFig(figsize=(4, 3))
+    _a9 = _f9.add_subplot(111)
+    _dc.draw_chart(_a9, _f9, _fake,
+                   {"ctype": "bar", "cats": {"offsets": {"c1": [14, -6]}}}, {})
+    _f10 = _MFig(figsize=(4, 3))
+    _a10 = _f10.add_subplot(111)
+    _dc.draw_chart(_a10, _f10, _fake, {"ctype": "bar"}, {})
+    try:
+        from matplotlib.backends.backend_agg import FigureCanvasAgg as _Agg
+        _Agg(_f9).draw()
+        _Agg(_f10).draw()
+        _b9 = _a9.get_xticklabels()[1].get_window_extent()
+        _b10 = _a10.get_xticklabels()[1].get_window_extent()
+        _ddx, _ddy = _b9.x0 - _b10.x0, _b9.y0 - _b10.y0
+    except Exception:
+        _Agg = None
+        _ddx = _ddy = None
+    check("分类文字的拖动偏移真的改变了位置",
+          _ddx is not None and abs(_ddx - 19.4) < 2.5 and abs(_ddy + 8.3) < 2.5,
+          (_ddx, _ddy))
+
+    _ok_acc = False
+    if _Agg is not None:
+        try:
+            _f11 = _MFig(figsize=(4, 3))
+            _Agg(_f11)
+            _a11 = _f11.add_subplot(111)
+            _dc.draw_chart(_a11, _f11, _fake, {"ctype": "bar"}, {})
+            _f11.canvas.draw()
+            _t11 = _a11.get_xticklabels()[1]
+            _base11 = _t11.get_transform()
+            _x0 = _t11.get_window_extent().x0
+            _dc.cat_apply(_t11, 10, 0, _base11)
+            _f11.canvas.draw()
+            _x1 = _t11.get_window_extent().x0
+            _dc.cat_apply(_t11, 10, 0, _base11)   # 同样的偏移再叠一次
+            _f11.canvas.draw()
+            _x2 = _t11.get_window_extent().x0
+            _ok_acc = abs(_x1 - _x2) < 0.6
+        except Exception:
+            _ok_acc = False
+    check("连续拖动不会把偏移越叠越远", _ok_acc)
 
     _px_src2 = open(os.path.join(_PROJECT, "pptx_export.py"), encoding="utf-8").read()
     check("PPT 导出与界面用同一套默认色板",
@@ -1237,6 +1307,13 @@ def main():
     check("配置窗口有标注控制条（显示/字号/复位）",
           all(k in _dd_src2 for k in ("_build_label_bar", "label_size_menu",
                                       "_reset_label_pos")))
+    check("控制条能单独调分类文字字号",
+          "cat_size_menu" in _dd_src2 and "_on_cat_size" in _dd_src2)
+    check("分类文字也能被按住拖动（c… 前缀放行）",
+          'startswith("c")' in _dd_src2 and "_cats_dict" in _dd_src2)
+    check("复位会同时清掉分类文字的偏移",
+          '_labels_dict().pop("offsets", None)' in _dd_src2
+          and 'cats.pop("offsets", None)' in _dd_src2)
     check("预览里可以拖动数值标注",
           all(k in _dd_src2 for k in ("_hit_label", "_on_preview_press",
                                       "_on_preview_motion", "_on_preview_release")))
@@ -1267,7 +1344,7 @@ def main():
           "self._open" in _rlv_src)
 
     _lab_keys = ("dash.label.show", "dash.label.size", "dash.label.auto",
-                 "dash.label.reset", "dash.label.hint")
+                 "dash.label.reset", "dash.label.hint", "dash.label.cat")
     _miss2 = [k for k in _lab_keys if k not in zh_keys or k not in en_keys]
     check("标注相关文案 i18n 齐全", not _miss2, _miss2)
     _log_keys = ("log.step.opts", "log.meta", "log.running")

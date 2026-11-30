@@ -162,7 +162,7 @@ switching and a Chinese/English toggle.
   templates now live in `config.py`, which is why output is far more stable.
 - Window icon is the project's own `icon.ico` (customtkinter's blue square no longer
   flashes in).
-- **389 fully paired Chinese/English UI strings** (159 before), covering every new screen.
+- **390 fully paired Chinese/English UI strings** (159 before), covering every new screen.
 - Window geometry, theme, language and the current page are all remembered.
 
 ### 10. Interaction fixes (second pass)
@@ -182,13 +182,15 @@ Four things that only show up in daily use:
   palette element by element instead of drawing everything in the same indigo; multiple
   series take one colour each. PPT export now shares that palette instead of falling back
   to PowerPoint's theme blue.
-- **Value labels are adjustable and draggable.** *Show values* / *Label size* / *Reset
-  positions* sit above the live preview, and you can **drag any number in the preview** to
-  move it — bars, lines **and pie percentages**, since pie labels are now painted by the
-  same annotate layer instead of matplotlib's `autopct` (which produced text with no id and
-  a position the user could not move). The offset is saved with the layout. Labels are
-  skipped entirely above 40 elements per chart, and the plot reserves 10% headroom so they
-  never clip the frame.
+- **Value labels and category names are adjustable and draggable.** *Show values* /
+  *Label size* / *Category size* / *Reset positions* sit above the live preview, and you can
+  **drag any number or category name in the preview** to move it — bars, lines, pie
+  percentages, pie rim labels and x-axis ticks. Values are our own annotations, so moving
+  them is a plain `set_position`; category names are placed by matplotlib (and would snap
+  back on the next draw), so they get an offset transform instead — they still travel with
+  their axis, they just sit where you put them. Offsets are saved with the layout and
+  *Reset positions* clears both kinds at once. Labels are skipped entirely above 40 elements
+  per chart, and the plot reserves 10% headroom so they never clip the frame.
 
 ---
 
@@ -217,7 +219,7 @@ fallback). Databricks is built in for the portable build; source users run
 
 ## Verification
 
-- **436 self-checks pass** without opening a window (pure logic: pivot/aggregation, chart
+- **446 self-checks pass** without opening a window (pure logic: pivot/aggregation, chart
   series, default palettes, value labels, dashboard layout, fact-sheet auditing, semantic
   compilation, project archive, session normalisation).
 - Windowed smoke tests cover tile drag/resize, selection affordances, the config dialogs,
