@@ -1471,6 +1471,47 @@ def main():
     check("PPT 里的文字块本来就没有卡片底（和屏幕透明一致）",
           "_card(" not in _at_src and len(_at_src) > 200)
 
+    # ---------- 13.6 文字块的最小尺寸（能缩到 2x2 = 4 格） ----------
+    # 用户报过：文字块缩到最小还占 4x3，压住底下的图。文字块没有表头 / 坐标轴，
+    # 下限该由组件类型决定，而不是一刀切。
+    check("文字块最小 2x2（共 4 格）",
+          _db.min_size(_db.TILE_TEXT) == (2, 2)
+          and _db.MIN_TEXT_W * _db.MIN_TEXT_H == 4,
+          _db.min_size(_db.TILE_TEXT))
+    check("图表 / 透视表 / KPI 仍守 4x3（要有地方放坐标轴和表头）",
+          all(_db.min_size(k) == (_db.MIN_W, _db.MIN_H)
+              for k in (_db.TILE_CHART, _db.TILE_PIVOT, _db.TILE_VALUE)))
+    check("文字块缩到 2x2 不会被夹回去",
+          _db.clamp_grid(3, 3, 2, 2, *_db.min_size(_db.TILE_TEXT))[2:] == (2, 2),
+          _db.clamp_grid(3, 3, 2, 2, *_db.min_size(_db.TILE_TEXT)))
+    check("不传下限时仍按 4x3 夹（旧调用点行为不变）",
+          _db.clamp_grid(3, 3, 1, 1)[2:] == (_db.MIN_W, _db.MIN_H)
+          and _db.clamp_grid(3, 3, 2, 2)[2:] == (_db.MIN_W, _db.MIN_H))
+    _lay_txt = _db.sanitize_layout({"tiles": [
+        {"id": "t1", "kind": "text", "gx": 3, "gy": 3, "gw": 2, "gh": 2, "spec": {}},
+        {"id": "c1", "kind": "chart", "gx": 0, "gy": 0, "gw": 2, "gh": 2, "spec": {}},
+    ], "show_grid": True})
+    check("存档读回不把 2x2 的文字块涨回 4x3",
+          (_lay_txt["tiles"][0]["gw"], _lay_txt["tiles"][0]["gh"]) == (2, 2),
+          (_lay_txt["tiles"][0]["gw"], _lay_txt["tiles"][0]["gh"]))
+    check("同一个存档里图表照样被撑到 4x3",
+          (_lay_txt["tiles"][1]["gw"], _lay_txt["tiles"][1]["gh"]) == (_db.MIN_W, _db.MIN_H),
+          (_lay_txt["tiles"][1]["gw"], _lay_txt["tiles"][1]["gh"]))
+    _mk = _db.make_tile(_db.TILE_TEXT, _db.default_text_spec(), 1, 1, 1, 1)
+    check("make_tile 按类型取下限（新建也能是 2x2）",
+          (_mk["gw"], _mk["gh"]) == (2, 2), (_mk["gw"], _mk["gh"]))
+    check("缩放走类型下限（否则文字块还是卡在 4 格宽）",
+          "_resize_move" in _pg_src
+          and _pg_src.split("def _resize_move", 1)[1][:600].count("DB.min_size") == 1)
+    check("拖动夹紧也走类型下限（贴右边时不被撑宽）",
+          "_drag_move" in _pg_src
+          and _pg_src.split("def _drag_move", 1)[1][:600].count("DB.min_size") == 1)
+    check("换行宽度按卡片自身宽度算（用 body 实测宽度会读到 1 而放弃折行）",
+          "w = self.winfo_width()" in _pg_src
+          and "def _fit_wrap(self, retry=0)" in _pg_src)
+    check("小框里叠加层按钮跟着缩（20px 方块会占满 2x2 的框还压住字）",
+          "btn = max(12, min(BTN" in _ov_src and '"grip", btn)' in _ov_src)
+
     check("style_of 接受字符串字号",
           _db.style_of({"body_size": "13"})["body_size"] == 13)
     check("style_of 丢弃非法对齐",

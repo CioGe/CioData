@@ -729,7 +729,8 @@ class DashboardTile(tk.Frame):
         dgx = round((event.x_root - sx) / (DB.CELL_W * s))
         dgy = round((event.y_root - sy) / (DB.CELL_H * s))
         gx, gy, _gw, _gh = DB.clamp_grid(gx0 + dgx, gy0 + dgy,
-                                         self.tile["gw"], self.tile["gh"])
+                                         self.tile["gw"], self.tile["gh"],
+                                         *DB.min_size(self.tile.get("kind")))
         if (gx, gy) != (self.tile["gx"], self.tile["gy"]):
             self.tile["gx"], self.tile["gy"] = gx, gy
             self.reposition()
@@ -755,7 +756,8 @@ class DashboardTile(tk.Frame):
         dgw = round((event.x_root - sx) / (DB.CELL_W * s))
         dgh = round((event.y_root - sy) / (DB.CELL_H * s))
         gx, gy, gw, gh = DB.clamp_grid(self.tile["gx"], self.tile["gy"],
-                                       gw0 + dgw, gh0 + dgh)
+                                       gw0 + dgw, gh0 + dgh,
+                                       *DB.min_size(self.tile.get("kind")))
         if (gw, gh) != (self.tile["gw"], self.tile["gh"]):
             self.tile["gw"], self.tile["gh"] = gw, gh
             self.reposition()
@@ -1166,18 +1168,28 @@ class TextTile(DashboardTile):
             pass
         self.page.sync_overlay()      # 刚关掉透明时叠加层要及时收起
 
-    def _fit_wrap(self):
+    def _fit_wrap(self, retry=0):
         """按卡片实际宽度重算换行宽度，窗口缩放 / 拖大拖小时文字跟着重排。"""
-        if self.is_transparent():
+        if self.is_transparent() or self._text is None:
             return
         try:
-            w = self.body.winfo_width()
+            # 用卡片自身宽度而不是 body 的实测宽度：render() 刚重建完 label 时
+            # body 还没排版，winfo_width() 会是 1，一取就误判成「太窄」直接放弃。
+            w = self.winfo_width()
         except Exception:
             return
-        if w <= 40 or self._text is None:
+        if w <= 1:
+            # 尺寸还没落到控件上，下一轮空闲再算（最多重试几次，避免死循环）
+            if retry < 5:
+                try:
+                    self.after(30, lambda: self._fit_wrap(retry + 1))
+                except Exception:
+                    pass
             return
         try:
-            self._text.configure(wraplength=max(80, w - 4))
+            # 文字块最小能缩到 2 格（约 60px），换行宽度必须跟着缩，
+            # 否则窄块里的字会被裁掉而不是折行。
+            self._text.configure(wraplength=max(24, w - 8))
         except Exception:
             pass
 

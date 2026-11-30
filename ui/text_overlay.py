@@ -288,11 +288,18 @@ class TextOverlay:
         for p in plan:
             base = "tile:%s" % p["tile"].tile.get("id", "")
             box_h = p["h"]
+            # 文字块最小能缩到 2 格（约 61px）。按钮固定 20px 的话，三个方块
+            # 就把小框占掉一半、还压住字，所以小框里按钮和内边距一起收。
+            btn = BTN
+            if p["w"] < 4 * BTN or p["h"] < 4 * BTN:
+                btn = max(12, min(BTN, p["w"] // 4, max(12, box_h // 3)))
+            pad_x = min(PAD_X, max(4, p["w"] // 10))
+            pad_y = min(PAD_Y, max(4, p["h"] // 12))
             if p["text"]:
                 try:
-                    item = cv.create_text(p["x"] + PAD_X, p["y"] + PAD_Y, anchor="nw",
+                    item = cv.create_text(p["x"] + pad_x, p["y"] + pad_y, anchor="nw",
                                           text=p["text"], font=p["font"], fill=p["fill"],
-                                          width=max(40, p["w"] - 2 * PAD_X),
+                                          width=max(40, p["w"] - 2 * pad_x),
                                           tags=("text", "grab", base))
                     # 透明块没有卡片裁切，文字比格子框高时会挂到框外。选框跟着长高，
                     # 免得虚线从文字中间穿过去（只影响选中态的观感，不改布局）。
@@ -309,18 +316,19 @@ class TextOverlay:
                                     outline=p["accent"], dash=(4, 3), tags=("chrome", base))
             except Exception:
                 pass
-            self._btn(p, p["x"], p["y"], "✥", p["accent"], "grip")
-            self._btn(p, p["x"] + p["w"] - BTN, p["y"], "✕", p["warn"], "del")
-            self._btn(p, p["x"] + p["w"] - BTN, p["y"] + box_h - BTN, "◢",
-                      p["accent"], "rs")
+            self._btn(p, p["x"], p["y"], "✥", p["accent"], "grip", btn)
+            self._btn(p, p["x"] + p["w"] - btn, p["y"], "✕", p["warn"], "del", btn)
+            self._btn(p, p["x"] + p["w"] - btn, p["y"] + box_h - btn, "◢",
+                      p["accent"], "rs", btn)
 
-    def _btn(self, p, x, y, glyph, bg, act):
+    def _btn(self, p, x, y, glyph, bg, act, size=None):
         """选中态的方形按钮：整块不透明才有点得中的面积（透明像素是穿透的）。"""
         base = "tile:%s" % p["tile"].tile.get("id", "")
+        s = BTN if size is None else size
         try:
-            self.cv.create_rectangle(x, y, x + BTN, y + BTN, fill=bg, outline=bg,
+            self.cv.create_rectangle(x, y, x + s, y + s, fill=bg, outline=bg,
                                      tags=(act, base))
-            self.cv.create_text(x + BTN / 2.0, y + BTN / 2.0, text=glyph,
+            self.cv.create_text(x + s / 2.0, y + s / 2.0, text=glyph,
                                 fill="#FFFFFF", tags=(act, base))
         except Exception:
             pass

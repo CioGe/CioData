@@ -235,9 +235,10 @@ fallback). Databricks is built in for the portable build; source users run
 
 ## Verification
 
-- **481 self-checks pass** without opening a window (pure logic: pivot/aggregation, chart
-  series, default palettes, value labels, dashboard layout, transparent-text plumbing,
-  fact-sheet auditing, semantic compilation, project archive, session normalisation).
+- **492 self-checks pass** without opening a window (pure logic: pivot/aggregation, chart
+  series, default palettes, value labels, dashboard layout, per-kind minimum tile size,
+  transparent-text plumbing, fact-sheet auditing, semantic compilation, project archive,
+  session normalisation).
 - Windowed smoke tests cover tile drag/resize, selection affordances, the config dialogs,
   language switching (no duplicated UI), and the AI caption chain end to end.
 - The portable archive is repacked and verified (`testzip`) on every change.

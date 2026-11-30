@@ -23,8 +23,13 @@ LOGIC_H = 900.0
 CELL_W = LOGIC_W / GRID_COLS       # 40.0
 CELL_H = LOGIC_H / GRID_ROWS       # 40.909...
 
-MIN_W = 4          # 组件最小宽度（格）
+MIN_W = 4          # 组件最小宽度（格）——图表 / 表格 / KPI 要有位置放坐标轴和表头
 MIN_H = 3          # 组件最小高度（格）
+
+# 文字块不是数据卡片：没有表头、没有坐标轴，缩小到 2×2（共 4 格）仍然是一块
+# 能看清的标注。用户常把它当图上的小注记用，卡在 4×3 会白白盖住底下的图。
+MIN_TEXT_W = 2     # 文字块最小宽度（格）
+MIN_TEXT_H = 2     # 文字块最小高度（格）
 
 # ---------- 组件类型 ----------
 TILE_VALUE = "value"
@@ -67,10 +72,27 @@ def _i(v, default=0):
         return default
 
 
-def clamp_grid(gx, gy, gw, gh):
-    """把格子坐标夹回画布内，并保证最小尺寸。返回 (gx, gy, gw, gh)。"""
-    gw = max(MIN_W, min(GRID_COLS, _i(gw, MIN_W)))
-    gh = max(MIN_H, min(GRID_ROWS, _i(gh, MIN_H)))
+def min_size(kind):
+    """某类组件的最小尺寸（格）。
+
+    文字块可以比图表小得多——它是标注，不是带坐标轴的卡片。夹紧、缩放、
+    落盘清洗都必须走这一处，否则存档里的 2 格文字块会被读回时悄悄涨回 4 格。
+    """
+    if kind == TILE_TEXT:
+        return MIN_TEXT_W, MIN_TEXT_H
+    return MIN_W, MIN_H
+
+
+def clamp_grid(gx, gy, gw, gh, min_w=None, min_h=None):
+    """把格子坐标夹回画布内，并保证最小尺寸。返回 (gx, gy, gw, gh)。
+
+    min_w / min_h 不传时用全局下限；调用方知道组件类型时应传 min_size(kind)，
+    这样文字块才能缩到 2×2。
+    """
+    mw = MIN_W if min_w is None else max(1, _i(min_w, MIN_W))
+    mh = MIN_H if min_h is None else max(1, _i(min_h, MIN_H))
+    gw = max(mw, min(GRID_COLS, _i(gw, mw)))
+    gh = max(mh, min(GRID_ROWS, _i(gh, mh)))
     gx = max(0, min(GRID_COLS - gw, _i(gx)))
     gy = max(0, min(GRID_ROWS - gh, _i(gy)))
     return gx, gy, gw, gh
@@ -856,7 +878,7 @@ def default_spec(kind):
 
 def make_tile(kind, spec=None, gx=2, gy=2, gw=10, gh=6, tile_id=None):
     kind = kind if kind in TILE_KINDS else TILE_VALUE
-    gx, gy, gw, gh = clamp_grid(gx, gy, gw, gh)
+    gx, gy, gw, gh = clamp_grid(gx, gy, gw, gh, *min_size(kind))
     return {
         "id": tile_id or f"{kind}_{_next_id()}",
         "kind": kind,
@@ -922,7 +944,8 @@ def sanitize_layout(raw):
         spec = t.get("spec") if isinstance(t.get("spec"), dict) else default_spec(kind)
         try:
             gx, gy, gw, gh = clamp_grid(t.get("gx", 0), t.get("gy", 0),
-                                        t.get("gw", 10), t.get("gh", 6))
+                                        t.get("gw", 10), t.get("gh", 6),
+                                        *min_size(kind))
         except Exception:
             gx, gy, gw, gh = 0, 0, 10, 6
         tiles.append({"id": tid, "kind": kind, "gx": gx, "gy": gy,
