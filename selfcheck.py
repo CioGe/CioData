@@ -1413,9 +1413,18 @@ def main():
           "self.win.deiconify()" in _ov_src
           and _ov_src.index("self.win.deiconify()") < _ov_src.index("self.win.lift()"))
     check("切回前台 / 切页时可以强制重新置顶", "def sync(self, force=False)" in _ov_src
-          and "elif force:" in _ov_src)
+          and "elif force or moved:" in _ov_src)
     check("拖窗口 / 拉边框时叠加层即时跟随",
           "_on_root_configure" in _pg_src and '"_conf_bind"' in _pg_src)
+    # 回归护栏：Windows 的 wm state 在最大化时是 zoomed，写成 != "normal"
+    # 会让透明文字一最大化就整块消失（用户报过的 bug）
+    check("最大化（state=zoomed）不能让叠加层收起",
+          'str(root.state()) in ("iconic", "withdrawn")' in _ov_src
+          and "iconic" in _ov_src and "withdrawn" in _ov_src)
+    check("位置 / 尺寸一变就强制重画（分层窗口内容不跟着走）",
+          "moved = geom != self._geom" in _ov_src
+          and _ov_src.count("self._sig = None") >= 2)
+    check("位置 / 尺寸一变就重新置顶", "elif force or moved:" in _ov_src)
 
     check("透明块的骨架在画布上不留像素（place_forget）",
           "def reposition" in _pg_src and "place_forget()" in _pg_src)

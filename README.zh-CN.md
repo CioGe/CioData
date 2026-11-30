@@ -40,7 +40,7 @@ git clone <your-fork-or-this-repo>
 cd CioData
 python launcher.py             # 自动创建 .venv、装依赖（多镜像回退）后启动
 # 或直接双击 run.bat（Windows）
-python selfcheck.py            # 核心逻辑自检（478 项）
+python selfcheck.py            # 核心逻辑自检（481 项）
 ```
 
 `launcher.py` 使用**本机 Python**（推荐 3.12；3.9–3.12 均可，`customtkinter` 在 3.12 上最稳），自动创建本地 `.venv`、按 `requirements.txt` 安装依赖（清华/阿里/官方镜像自动回退），然后启动应用。
@@ -266,7 +266,7 @@ CioData/
 │   ├── sql_editor.py    # 行号 + 高亮编辑器
 │   ├── data_table.py    # 分页排序表格
 │   └── ...
-├── selfcheck.py         # 自检（478 项）
+├── selfcheck.py         # 自检（481 项）
 ├── generate_sample.py   # 中文示例数据生成
 ├── generate_sample_en.py# 英文示例数据生成
 ├── assets/              # 图标 + README 截图（screenshot*.png）

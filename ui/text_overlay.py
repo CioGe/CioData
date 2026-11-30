@@ -176,7 +176,10 @@ class TextOverlay:
             return
         root = page.winfo_toplevel()
         try:
-            if str(root.state()) != "normal":
+            # 黑名单而不是白名单：Windows 上「最大化」时 wm state 返回 zoomed
+            # 而不是 normal，写成 != "normal" 会让叠加层一最大化就整块消失。
+            # 只有最小化（iconic）和隐藏（withdrawn）才真的需要让位。
+            if str(root.state()) in ("iconic", "withdrawn"):
                 self.hide()
                 return
         except Exception:
@@ -207,13 +210,18 @@ class TextOverlay:
         if geom[2] < 20 or geom[3] < 20:
             self.hide()
             return
-        if geom != self._geom:
+        moved = geom != self._geom
+        if moved:
             try:
                 self.win.geometry("%dx%d+%d+%d" % (geom[2], geom[3], geom[0], geom[1]))
             except Exception:
                 self.hide()
                 return
             self._geom = geom
+            # 搬窗口 / 最大化 / 还原之后，分层窗口的内容会跟着窗口整体平移，
+            # 而 Tk 只有收到完整的 expose 才会重画。不强制重画的话，文字会
+            # 停在原地或整块不见（最大化后「文字消失」就是这么来的）。
+            self._sig = None
         if not self._visible:
             try:
                 self.win.deiconify()
@@ -224,7 +232,10 @@ class TextOverlay:
             except Exception:
                 return
             self._visible = True
-        elif force:
+        elif force or moved:
+            # 最大化 / 还原 / 手动拉边框 / 拖动窗口之后，主窗口会重新抢到前面，
+            # 叠加窗口可能被挤到下面（这时 visible 仍是 True，光看状态看不出
+            # 问题），所以位置或尺寸一变就顺手重排一次。
             try:
                 self.win.lift()
             except Exception:
