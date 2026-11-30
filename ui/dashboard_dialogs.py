@@ -1520,7 +1520,8 @@ class TextConfigDialog(ModalDialog):
         self._build_style(body)
 
         ctk.CTkLabel(body, text=i18n.t("dash.txt.tip"), font=self._fonts.tiny,
-                     text_color=T.TEXT_3, anchor="w").pack(fill="x", pady=(8, 0))
+                     text_color=T.TEXT_3, anchor="w", justify="left",
+                     wraplength=600).pack(fill="x", pady=(8, 0))
         self.footer(self)
 
     def _build_style(self, parent):
@@ -1547,6 +1548,18 @@ class TextConfigDialog(ModalDialog):
         self.combo(row, _SIZE_CHOICES, str(st["body_size"]),
                    command=lambda v: self._set("body_size", v),
                    width=68, height=28).pack(side="left")
+        # 底色透明：勾上就不画卡片底，文字直接浮在图表上方。
+        # 放在这一行是为了不把弹窗撑高——小屏（1100×680）下窗口本来就快贴边了。
+        self.transp_var = ctk.BooleanVar(value=bool(self._spec.get("transparent")))
+        self.transp_box = ctk.CTkCheckBox(
+            row, text=i18n.t("dash.txt.transparent"), variable=self.transp_var,
+            font=self._fonts.small, text_color=T.TEXT_2,
+            checkbox_width=16, checkbox_height=16,
+            command=self._on_transparent)
+        self.transp_box.pack(side="left", padx=(16, 0))
+
+    def _on_transparent(self):
+        self._spec["transparent"] = bool(self.transp_var.get())
 
     def _set(self, key, value):
         if key == "body_size":
@@ -1621,7 +1634,13 @@ class TextConfigDialog(ModalDialog):
             spec["text"] = self.content.get("1.0", "end").rstrip("\n")
         except Exception:
             spec["text"] = ""
+        try:
+            spec["transparent"] = bool(self.transp_var.get())
+        except Exception:
+            pass
         spec.update(DB.style_of(spec))
+        if not spec.get("transparent"):
+            spec.pop("transparent", None)      # 不透明就不往存档里塞无用键
         return spec
 
     def _ok(self):

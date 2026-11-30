@@ -359,6 +359,12 @@ class App(ctk.CTk):
         except Exception:
             pass
         self._refresh_page_btn()
+        if self.dashboard is not None:
+            # 透明文字块是独立窗口（不跟着 lift），必须由页面自己决定显示还是收起
+            try:
+                self.dashboard.set_active(self.page == "dashboard")
+            except Exception:
+                pass
         if self.page == "dashboard" and self.dashboard is not None:
             self.dashboard.set_data(self._current_view())
             # 页面刚显示时 canvas 尺寸才是真实值，补一次布局

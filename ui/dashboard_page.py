@@ -21,6 +21,7 @@ import customtkinter as ctk
 
 from . import theme as T
 from . import dash_chart as DC
+from .text_overlay import TextOverlay
 from .widgets import FontsHolder, PrimaryButton, SubtleButton, GhostButton
 from . import dashboard_dialogs as DLG
 import dashboard as DB
@@ -58,11 +59,34 @@ class DashboardPage(ctk.CTkFrame):
         self._df = None
         self._pending = None
         self._layout = {"tiles": [], "show_grid": True}
+        # 透明文字块：Tk 子控件不能像素级透明，只能开一层色键窗口来画，
+        # 页面这边负责在布局 / 选中 / 主题变化时把它同步一遍。
+        self._overlay = None
+        self._ov_job = None
+        self._active = True           # App 切到数据页时置 False，叠加层跟着藏
 
         self._build_toolbar()
         self.canvas = _Canvas(self, self)
         self.canvas.pack(fill="both", expand=True, padx=10, pady=(4, 10))
         self._build_empty_hint()
+        self.bind("<Destroy>", self._on_destroy, add="+")
+        # 从别的程序切回来（Alt+Tab / 点任务栏）时主窗口会跑到最前，叠加窗口
+        # 可能被压到下面，顺手补一次置顶。绑定记下 id，页面销毁时要摘干净，
+        # 否则语言切换重建界面会留下指向已销毁对象的回调。
+        self._focus_bind = None
+        try:
+            self._focus_bind = self.winfo_toplevel().bind(
+                "<FocusIn>", self._on_root_focus, add="+")
+        except Exception:
+            self._focus_bind = None
+        # 拖窗口 / 拉边框时 Configure 是连续的，靠轮询会明显滞后，这里即时跟一次
+        self._conf_bind = None
+        try:
+            self._conf_bind = self.winfo_toplevel().bind(
+                "<Configure>", self._on_root_configure, add="+")
+        except Exception:
+            self._conf_bind = None
+        self._ov_job = self.after(400, self._ov_tick)
 
     # ---------- 工具栏 ----------
     def _build_toolbar(self):
@@ -146,6 +170,90 @@ class DashboardPage(ctk.CTkFrame):
         for t in self.canvas.tiles:
             if t.selected:
                 t.set_selected(False)
+
+    # ---------- 透明文字块的叠加层 ----------
+    def sync_overlay(self, force=False):
+        """把「要透明显示的文字块」重新画一遍。
+
+        没有透明文字块时连窗口都不建（_overlay 保持 None），所以不用这个功能
+        的用户不会多出任何窗口或后台开销。
+        """
+        if self._overlay is None:
+            if not self._has_transparent():
+                return
+            self._overlay = TextOverlay(self)
+        self._overlay.sync(force)
+
+    def _has_transparent(self):
+        for t in self.canvas.tiles:
+            try:
+                if t.is_transparent():
+                    return True
+            except Exception:
+                continue
+        return False
+
+    def set_active(self, on):
+        """App 把这一页压到别的页下面时调用：叠加层是独立窗口，不跟着 lift，
+        必须手动收起，否则切到数据页后文字会浮在数据页上面。"""
+        self._active = bool(on)
+        if not self._active:
+            if self._overlay is not None:
+                self._overlay.hide()
+        else:
+            self.sync_overlay(force=True)     # 切回本页时重新排到最上层
+
+    def _ov_tick(self):
+        """主窗口会动、会缩、会被别的窗口盖住，这些事件 Tk 不一定都通知到，
+        所以用一个低频轮询兜底：有叠加层时 150ms，没有时 700ms。"""
+        self._ov_job = None
+        try:
+            self.sync_overlay()
+        except Exception:
+            pass
+        delay = 150 if (self._overlay is not None and self._overlay.visible) else 700
+        try:
+            self._ov_job = self.after(delay, self._ov_tick)
+        except Exception:
+            self._ov_job = None
+
+    def _on_root_focus(self, event=None):
+        try:
+            if event is not None and event.widget is not self.winfo_toplevel():
+                return          # 只是页内某个控件抢到焦点，不用动叠加层
+        except Exception:
+            return
+        self.sync_overlay(force=True)
+
+    def _on_root_configure(self, event=None):
+        try:
+            if event is not None and event.widget is not self.winfo_toplevel():
+                return
+        except Exception:
+            return
+        self.sync_overlay()
+
+    def _on_destroy(self, event=None):
+        if event is not None and event.widget is not self:
+            return
+        for attr, seq in (("_focus_bind", "<FocusIn>"),
+                          ("_conf_bind", "<Configure>")):
+            bid = getattr(self, attr, None)
+            if bid:
+                try:
+                    self.winfo_toplevel().unbind(seq, bid)
+                except Exception:
+                    pass
+                setattr(self, attr, None)
+        if self._ov_job:
+            try:
+                self.after_cancel(self._ov_job)
+            except Exception:
+                pass
+            self._ov_job = None
+        if self._overlay is not None:
+            self._overlay.destroy()
+            self._overlay = None
 
     # ---------- 布局 ----------
     def load_layout(self, layout):
@@ -340,6 +448,7 @@ class DashboardPage(ctk.CTkFrame):
         self.canvas.redraw_grid()
         for t in self.canvas.tiles:
             t.apply_theme()
+        self.sync_overlay()      # 叠加层用直接取色的文字，主题换了得重画一遍
 
 
 # ============================================================
@@ -453,6 +562,7 @@ class _Canvas(ctk.CTkFrame):
         except Exception:
             pass
         self.page._sync_empty()
+        self.page.sync_overlay()      # 删掉的可能是透明文字块，叠加层要立刻跟上
         self.page.commit()
 
     def clear_tiles(self):
@@ -462,6 +572,7 @@ class _Canvas(ctk.CTkFrame):
             except Exception:
                 pass
         self.tiles.clear()
+        self.page.sync_overlay()
 
     def tiles_spec(self):
         return [t.tile for t in self.tiles]
@@ -991,6 +1102,11 @@ class TextTile(DashboardTile):
     def set_selected(self, on):
         on = bool(on)
         self._selected = on
+        if self.is_transparent():
+            # 透明文字块在画布上不可见，✥ / ✕ / ◢ 由叠加层画（那三个方块是
+            # 不透明的，才有点得中的面积），这里只通知它重画。
+            self.page.sync_overlay()
+            return
         try:
             self.configure(highlightthickness=1 if on else 0)
         except Exception:
@@ -1009,6 +1125,20 @@ class TextTile(DashboardTile):
             pass
 
     # ---------- 内容 ----------
+    def is_transparent(self):
+        """底色是否透明。透明时必须走叠加层：Tk 子控件做不到像素级透明。"""
+        return bool(self._spec().get("transparent"))
+
+    def canvas_rect(self):
+        """在画布坐标系里的像素矩形 (x, y, w, h)，屏幕绘制和 place 共用一份。"""
+        t = self.tile
+        s = self.page.canvas.scale
+        ox, oy = self.page.canvas._ox, self.page.canvas._oy
+        return (ox + t["gx"] * DB.CELL_W * s,
+                oy + t["gy"] * DB.CELL_H * s,
+                max(40, t["gw"] * DB.CELL_W * s - 1),
+                max(30, t["gh"] * DB.CELL_H * s - 1))
+
     def _tk_font(self):
         spec = self._spec()
         fam = spec.get("body_font") or self._fonts.ui_family
@@ -1016,6 +1146,13 @@ class TextTile(DashboardTile):
 
     def render(self):
         self.clear_body()
+        if self.is_transparent():
+            # 透明模式下卡片整体不显示，文字交给 TextOverlay 画到叠加窗口上。
+            # 这个 Frame 退化成「记账骨架」（reposition 里 place_forget），
+            # 格子坐标 / 拖动 / 缩放 / 删除的数学照旧复用基类。
+            self._text = None
+            self.page.sync_overlay()
+            return
         txt = str(self._spec().get("text") or "")
         self._text = tk.Label(
             self.body, text=txt, bg=T.resolve(T.SURFACE), fg=T.resolve(T.TEXT),
@@ -1027,9 +1164,12 @@ class TextTile(DashboardTile):
             self.after_idle(self._fit_wrap)
         except Exception:
             pass
+        self.page.sync_overlay()      # 刚关掉透明时叠加层要及时收起
 
     def _fit_wrap(self):
         """按卡片实际宽度重算换行宽度，窗口缩放 / 拖大拖小时文字跟着重排。"""
+        if self.is_transparent():
+            return
         try:
             w = self.body.winfo_width()
         except Exception:
@@ -1042,7 +1182,19 @@ class TextTile(DashboardTile):
             pass
 
     def reposition(self):
-        super().reposition()
+        x, y, w, h = self.canvas_rect()
+        if self.is_transparent():
+            # 画布上这一层不留下任何像素，否则实心矩形还是会盖住图表
+            try:
+                self.place_forget()
+            except Exception:
+                pass
+            self.page.sync_overlay()
+            return
+        try:
+            self.place(x=x, y=y, width=w, height=h)
+        except Exception:
+            pass
         try:
             self.after_idle(self._fit_wrap)
         except Exception:
@@ -1063,6 +1215,7 @@ class TextTile(DashboardTile):
         if res:
             self.tile["spec"] = res
             self.render()
+            self.reposition()
             self._apply_title_style()
             self.page.commit()
 

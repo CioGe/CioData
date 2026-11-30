@@ -1374,6 +1374,94 @@ def main():
           "troughcolor" in open(os.path.join(_PROJECT, "ui", "theme.py"),
                                 encoding="utf-8").read())
 
+    # ---------- 13.5 透明文字块（Toplevel + 色键，子控件做不到像素透明） ----------
+    from ui.text_overlay import TextOverlay as _TO, key_color as _kc
+    _ov_src = open(os.path.join(_PROJECT, "ui", "text_overlay.py"),
+                   encoding="utf-8").read()
+    _pg_src = open(os.path.join(_PROJECT, "ui", "dashboard_page.py"),
+                   encoding="utf-8").read()
+    _app_src = open(os.path.join(_PROJECT, "ui", "app.py"), encoding="utf-8").read()
+    _dd2 = open(os.path.join(_PROJECT, "ui", "dashboard_dialogs.py"),
+                encoding="utf-8").read()
+
+    check("默认文字 spec 带 transparent，默认不透明",
+          _db.default_text_spec().get("transparent") is False,
+          _db.default_text_spec().get("transparent"))
+    check("透明走窗口级色键（Tk 子控件没有像素透明）",
+          "-transparentcolor" in _ov_src and "overrideredirect(True)" in _ov_src)
+    check("叠加层是独立 Toplevel，不是画布子控件",
+          "tk.Toplevel(root)" in _ov_src and _TO is not None)
+    check("不用 X11 才有的空底色写法（Windows 会报 unknown color name）",
+          'bg=""' not in _ov_src and 'bg=""' not in _pg_src)
+
+    _tcol = _th.resolve(_th.TEXT)
+    _kcol = _kc()
+
+    def _cdelta(a, b):
+        try:
+            return sum(abs(int(a[i:i + 2], 16) - int(b[i:i + 2], 16))
+                       for i in (1, 3, 5))
+        except Exception:
+            return -1
+
+    check("色键贴着文字色（差 1）——品红会给字边镶粉边",
+          _kcol.startswith("#") and len(_kcol) == 7
+          and _cdelta(_kcol, _tcol) == 1, (_kcol, _tcol))
+    check("色键不等于文字色（撞了整块字会被挖空）",
+          _kcol.upper() != str(_tcol).upper(), (_kcol, _tcol))
+    check("deiconify 之后必须 lift（否则窗口在主窗口下面，截图会骗人）",
+          "self.win.deiconify()" in _ov_src
+          and _ov_src.index("self.win.deiconify()") < _ov_src.index("self.win.lift()"))
+    check("切回前台 / 切页时可以强制重新置顶", "def sync(self, force=False)" in _ov_src
+          and "elif force:" in _ov_src)
+    check("拖窗口 / 拉边框时叠加层即时跟随",
+          "_on_root_configure" in _pg_src and '"_conf_bind"' in _pg_src)
+
+    check("透明块的骨架在画布上不留像素（place_forget）",
+          "def reposition" in _pg_src and "place_forget()" in _pg_src)
+    check("几何只算一份（canvas_rect 供 place 与叠加层共用）",
+          "def canvas_rect" in _pg_src and "x, y, w, h = self.canvas_rect()" in _pg_src)
+    check("透明时不建 Label（否则又是实心矩形）",
+          "self._text = None\n            self.page.sync_overlay()" in _pg_src)
+    check("透明块的选中态交给叠加层画（实心手柄才点得中）",
+          "self._selected = on\n        if self.is_transparent():" in _pg_src)
+    check("叠加层拖动复用基类几何（只靠 x_root/y_root）",
+          "tile._drag_start(event)" in _ov_src and "tile._resize_move(event)" in _ov_src)
+    check("拖动 / 缩放 / 删除三个手柄都在叠加层上",
+          all(x in _ov_src for x in ('"grip"', '"del"', '"rs"')))
+    check("有模态弹窗时让位（叠加层不参与 grab）",
+          "_blocked_by_grab" in _ov_src and "grab_current" in _ov_src)
+    check("切页时手动收起（独立窗口不跟着 lift）",
+          "def set_active" in _pg_src
+          and 'set_active(self.page == "dashboard")' in _app_src)
+    check("窗口移动 / 缩放用低频轮询兜底", "_ov_tick" in _pg_src
+          and "self.after(delay, self._ov_tick)" in _pg_src)
+    check("页面销毁时清掉叠加层与轮询",
+          "self._overlay.destroy()" in _pg_src and "after_cancel" in _pg_src)
+    check("主题换了要按新文字色重建窗口", "key != self._key" in _ov_src
+          and "self.destroy()" in _ov_src)
+    check("页面不可见时只跳过、不 hide（主题切换瞬间 ismapped 会闪 0）",
+          "if not page.canvas.winfo_ismapped():" in _ov_src
+          and "self.hide()\n                return" not in _ov_src.split(
+              "winfo_ismapped", 1)[1][:120])
+
+    _tb_src = _dd2.split("class TextConfigDialog", 1)[-1].split("def ask_text")[0]
+    check("文字配置框有「底色透明」勾选框",
+          "self.transp_box" in _tb_src and "dash.txt.transparent" in _tb_src)
+    check("勾选框挤在字体/字号同一行（小屏不能被撑高）",
+          'self.transp_box.pack(side="left"' in _tb_src)
+    check("不勾时不往存档里塞无用键",
+          'spec.pop("transparent", None)' in _tb_src)
+    check("文字块提示文案提到透明",
+          "dash.txt.transparent" in zh_keys and "dash.txt.transparent" in en_keys
+          and "透明" in i18n._STRINGS["zh"]["dash.txt.tip"]
+          and "Transparent" in i18n._STRINGS["en"]["dash.txt.tip"])
+
+    _px_src2 = open(os.path.join(_PROJECT, "pptx_export.py"), encoding="utf-8").read()
+    _at_src = _px_src2.split("def _add_text", 1)[-1].split("\ndef ", 1)[0]
+    check("PPT 里的文字块本来就没有卡片底（和屏幕透明一致）",
+          "_card(" not in _at_src and len(_at_src) > 200)
+
     check("style_of 接受字符串字号",
           _db.style_of({"body_size": "13"})["body_size"] == 13)
     check("style_of 丢弃非法对齐",

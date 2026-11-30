@@ -802,6 +802,7 @@ def default_text_spec():
     """自由文字块：汇报页上的说明 / 结论 / 注解。
 
     body_size 默认比图表大（文字块是给人读的正文），其余样式键与图表共用。
+    transparent 勾上后不画卡片底，文字直接浮在图表上方（画布上看不到那块矩形）。
     """
     spec = _style_defaults()
     spec.update({
@@ -809,6 +810,7 @@ def default_text_spec():
         "label": "",
         "body_size": 14,
         "based_on": "",       # 上次 AI 生成所基于的组件 id，纯记录用
+        "transparent": False,  # 底色透明：只在屏幕上有意义，PPT 里的文字本来就没有底
     })
     return spec
 
