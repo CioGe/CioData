@@ -276,24 +276,31 @@ class TextOverlay:
             return
         for p in plan:
             base = "tile:%s" % p["tile"].tile.get("id", "")
+            box_h = p["h"]
             if p["text"]:
                 try:
-                    cv.create_text(p["x"] + PAD_X, p["y"] + PAD_Y, anchor="nw",
-                                   text=p["text"], font=p["font"], fill=p["fill"],
-                                   width=max(40, p["w"] - 2 * PAD_X),
-                                   tags=("text", "grab", base))
+                    item = cv.create_text(p["x"] + PAD_X, p["y"] + PAD_Y, anchor="nw",
+                                          text=p["text"], font=p["font"], fill=p["fill"],
+                                          width=max(40, p["w"] - 2 * PAD_X),
+                                          tags=("text", "grab", base))
+                    # 透明块没有卡片裁切，文字比格子框高时会挂到框外。选框跟着长高，
+                    # 免得虚线从文字中间穿过去（只影响选中态的观感，不改布局）。
+                    bb = cv.bbox(item)
+                    if bb and bb[3] > p["y"] + box_h:
+                        box_h = bb[3] - p["y"] + 6
                 except Exception:
                     pass
             if not p["sel"]:
                 continue
             try:
-                cv.create_rectangle(p["x"], p["y"], p["x"] + p["w"] - 1, p["y"] + p["h"] - 1,
+                cv.create_rectangle(p["x"], p["y"], p["x"] + p["w"] - 1,
+                                    p["y"] + box_h - 1,
                                     outline=p["accent"], dash=(4, 3), tags=("chrome", base))
             except Exception:
                 pass
             self._btn(p, p["x"], p["y"], "✥", p["accent"], "grip")
             self._btn(p, p["x"] + p["w"] - BTN, p["y"], "✕", p["warn"], "del")
-            self._btn(p, p["x"] + p["w"] - BTN, p["y"] + p["h"] - BTN, "◢",
+            self._btn(p, p["x"] + p["w"] - BTN, p["y"] + box_h - BTN, "◢",
                       p["accent"], "rs")
 
     def _btn(self, p, x, y, glyph, bg, act):
