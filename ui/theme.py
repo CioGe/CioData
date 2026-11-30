@@ -40,6 +40,16 @@ SQL_FUNC    = ("#0369A1", "#7DD3FC")
 
 SELECTED_ROW = ("#E8E8FD", "#2E2E45")
 
+# ---------- ttk（表格 / 滚动条） ----------
+# Windows 默认的 vista 主题**不认 background 配置**：表头永远画成白色、滚动条槽是
+# 浅灰，深色模式下表格就顶着三圈白边。统一走 clam 主题才能自己上色。
+TREE_ROW    = ("#FFFFFF", "#24242C")   # 行底色（深色 = 浅黑，不是纯黑）
+TREE_HEAD   = ("#F7F7F9", "#2A2A33")   # 表头
+TREE_TEXT   = ("#23232B", "#FFFFFF")   # 行文字（深色 = 纯白）
+TREE_TEXT2  = ("#4B4B57", "#D7D7DF")   # 表头文字
+TREE_TROUGH = ("#F2F2F5", "#1A1A20")   # 滚动条槽
+TREE_THUMB  = ("#D2D2DA", "#3C3C48")   # 滚动条滑块
+
 # ---------- 字体 ----------
 UI_FONT_FAMILY = "Microsoft YaHei UI"
 UI_FONT_FALLBACKS = ("Microsoft YaHei", "Segoe UI", "PingFang SC", "Noto Sans CJK SC",
@@ -82,3 +92,69 @@ def mono_family():
 
 def ui_family():
     return UI_FONT_FAMILY
+
+
+# ---------- ttk：表格与滚动条 ----------
+def use_flat_ttk():
+    """把 ttk 默认主题切成 clam（幂等）。
+
+    必须在**创建控件或改 layout 之前**调用：`theme_use()` 会把所有 layout 重置成
+    新主题的默认值，先改 layout 再切主题等于白改。clam 是纯自绘主题，认
+    background / foreground / troughcolor，vista 那种「表头固定白底」的毛病没有。
+    """
+    try:
+        from tkinter import ttk
+        s = ttk.Style()
+        if str(s.theme_use()) != "clam":
+            s.theme_use("clam")
+    except Exception:
+        pass
+
+
+def apply_ttk(light=None):
+    """按明暗模式给 Treeview / 表头 / 滚动条上色（树表白边的根治点）。
+
+    light 不传时读 customtkinter 当前外观模式。
+    """
+    if light is None:
+        try:
+            import customtkinter as ctk
+            light = ctk.get_appearance_mode() == "Light"
+        except Exception:
+            light = True
+    use_flat_ttk()
+    idx = 0 if light else 1
+    try:
+        from tkinter import ttk
+        s = ttk.Style()
+        # 只留内容区：把主题自带的 field（画边框/底色的那一层）整个去掉
+        s.layout("Treeview", [("Treeview.treearea", {"sticky": "nsew"})])
+        s.configure("Treeview",
+                    background=TREE_ROW[idx],
+                    fieldbackground=TREE_ROW[idx],
+                    foreground=TREE_TEXT[idx],
+                    borderwidth=0, relief="flat", rowheight=30)
+        s.configure("Treeview.Heading",
+                    background=TREE_HEAD[idx],
+                    foreground=TREE_TEXT2[idx],
+                    borderwidth=0, relief="flat", padding=(6, 5))
+        s.map("Treeview",
+              background=[("selected", SELECTED_ROW[idx])],
+              foreground=[("selected", TEXT[idx])])
+        s.map("Treeview.Heading",
+              background=[("active", HOVER[idx])],
+              relief=[("active", "flat"), ("pressed", "flat")])
+        for orient in ("Vertical", "Horizontal"):
+            s.configure(orient + ".TScrollbar",
+                        background=TREE_THUMB[idx],
+                        troughcolor=TREE_TROUGH[idx],
+                        bordercolor=TREE_TROUGH[idx],
+                        arrowcolor=TEXT_2[idx],
+                        lightcolor=TREE_THUMB[idx],
+                        darkcolor=TREE_THUMB[idx],
+                        borderwidth=0, relief="flat", arrowsize=12)
+            s.map(orient + ".TScrollbar",
+                  background=[("active", BORDER_STRONG[idx])])
+    except Exception:
+        pass
+

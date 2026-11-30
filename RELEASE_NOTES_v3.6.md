@@ -191,6 +191,12 @@ Four things that only show up in daily use:
   their axis, they just sit where you put them. Offsets are saved with the layout and
   *Reset positions* clears both kinds at once. Labels are skipped entirely above 40 elements
   per chart, and the plot reserves 10% headroom so they never clip the frame.
+- **Tables look right in dark mode too.** Windows' default ttk theme (vista) paints the
+  heading and the scrollbar troughs itself and ignores `background` / `troughcolor`, which
+  left a white band above the grid plus white strips down the right and along the bottom.
+  ttk now runs on **clam** with the tree, its heading and both scrollbars styled
+  explicitly: soft-black rows (`#24242C`, not pure black), white text, a slightly lighter
+  header and matching scrollbars — light mode is unchanged.
 
 ---
 
@@ -219,7 +225,7 @@ fallback). Databricks is built in for the portable build; source users run
 
 ## Verification
 
-- **446 self-checks pass** without opening a window (pure logic: pivot/aggregation, chart
+- **452 self-checks pass** without opening a window (pure logic: pivot/aggregation, chart
   series, default palettes, value labels, dashboard layout, fact-sheet auditing, semantic
   compilation, project archive, session normalisation).
 - Windowed smoke tests cover tile drag/resize, selection affordances, the config dialogs,

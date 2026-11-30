@@ -107,27 +107,18 @@ class DataTable(ctk.CTkFrame):
 
     # ---------- 样式 ----------
     def _style_tree(self):
-        style = ttk.Style()
-        style.layout("Treeview", [
-            ("Treeview.treearea", {"sticky": "nsew"}),
-        ])
-        style.configure("Treeview", rowheight=30, borderwidth=0)
-        style.configure("Treeview.Heading", borderwidth=0, relief="flat")
-        style.map("Treeview", background=[("selected", T.SELECTED_ROW[0])])
+        # 统一走 theme.apply_ttk：切 clam + 去掉 field 元素 + 给表头/滚动条上色，
+        # 否则深色模式下表格会顶着「上表头白、右滚动条白、下滚动条白」三圈白边。
+        T.use_flat_ttk()
+        T.apply_ttk()
 
     def apply_theme(self):
         light = ctk.get_appearance_mode() == "Light"
+        T.apply_ttk(light)
         style = ttk.Style()
-        style.configure("Treeview",
-                        background=T.SURFACE[0 if light else 1],
-                        fieldbackground=T.SURFACE[0 if light else 1],
-                        foreground=T.TEXT[0 if light else 1],
-                        font=(self._fonts.mono_family, 11))
+        style.configure("Treeview", font=(self._fonts.mono_family, 11))
         style.configure("Treeview.Heading",
-                        background=T.SURFACE_2[0 if light else 1],
-                        foreground=T.TEXT_2[0 if light else 1],
                         font=(self._fonts.ui_family, 11, "bold"))
-        style.map("Treeview", background=[("selected", T.SELECTED_ROW[0 if light else 1])])
 
     # ---------- 数据 ----------
     def set_data(self, df, page_size=None, keep_page=False):

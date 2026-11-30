@@ -1351,6 +1351,29 @@ def main():
     _miss3 = [k for k in _log_keys if k not in zh_keys or k not in en_keys]
     check("运行日志新文案 i18n 齐全", not _miss3, _miss3)
 
+    # ---------- 13.4 深色表格的白边（vista 主题不认底色） ----------
+    from ui import theme as _th
+    check("表格用 clam 主题（vista 不认 background 配置）",
+          'theme_use()' in open(os.path.join(_PROJECT, "ui", "theme.py"),
+                                encoding="utf-8").read()
+          and hasattr(_th, "use_flat_ttk"))
+    check("深色行底色是浅黑、不是纯黑",
+          _th.TREE_ROW[1].lower() not in ("#000000", "#0d0d0d")
+          and _th.TREE_ROW[1].startswith("#2"),
+          _th.TREE_ROW[1])
+    check("深色表格文字是白色",
+          _th.TREE_TEXT[1].upper() == "#FFFFFF", _th.TREE_TEXT[1])
+    check("表头/滚动条各有独立深色",
+          all(isinstance(getattr(_th, k, None), tuple)
+              for k in ("TREE_HEAD", "TREE_TROUGH", "TREE_THUMB")))
+    _dt_src = open(os.path.join(_PROJECT, "ui", "data_table.py"),
+                   encoding="utf-8").read()
+    check("表格样式走统一的 apply_ttk（不再各自配 SURFACE）",
+          "T.apply_ttk" in _dt_src and "fieldbackground=T.SURFACE" not in _dt_src)
+    check("滚动条槽/滑块也上色（右边那条白边）",
+          "troughcolor" in open(os.path.join(_PROJECT, "ui", "theme.py"),
+                                encoding="utf-8").read())
+
     check("style_of 接受字符串字号",
           _db.style_of({"body_size": "13"})["body_size"] == 13)
     check("style_of 丢弃非法对齐",

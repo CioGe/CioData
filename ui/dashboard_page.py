@@ -914,14 +914,23 @@ class PivotTile(DashboardTile):
         light = ctk.get_appearance_mode() == "Light"
         idx = 0 if light else 1
         try:
+            # 卡片里的透视表同样要有深底白字、不能有白边：先让 theme 把 clam
+            # 主题与滚动条配好，再按卡片自己的 style 名覆盖一遍（继承默认也生效，
+            # 这里显式写一遍是防止某些 tk 版本不认样式名继承）。
+            T.apply_ttk(light)
             style = ttk.Style()
             style.configure(sname,
-                            background=T.SURFACE[idx], fieldbackground=T.SURFACE[idx],
-                            foreground=T.TEXT[idx])
+                            background=T.TREE_ROW[idx],
+                            fieldbackground=T.TREE_ROW[idx],
+                            foreground=T.TREE_TEXT[idx],
+                            borderwidth=0, relief="flat")
             style.configure(sname + ".Heading",
-                            background=T.SURFACE_2[idx], foreground=T.TEXT_2[idx])
+                            background=T.TREE_HEAD[idx],
+                            foreground=T.TREE_TEXT2[idx],
+                            borderwidth=0, relief="flat", padding=(6, 5))
             style.map(sname,
-                      background=[("selected", T.SELECTED_ROW[idx])])
+                      background=[("selected", T.SELECTED_ROW[idx])],
+                      foreground=[("selected", T.TEXT[idx])])
         except Exception:
             pass
 
