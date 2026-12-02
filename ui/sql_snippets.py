@@ -10,7 +10,7 @@ import os
 import customtkinter as ctk
 
 from . import theme as T
-from .widgets import FontsHolder, SubtleButton, HLine
+from .widgets import FontsHolder, SubtleButton, HLine, icon_image
 import i18n
 
 DEFAULT_SLOTS = 10
@@ -52,6 +52,10 @@ class SqlSnippetsPanel(ctk.CTkFrame):
         SubtleButton(ctrl, text="−", command=self._dec_slots,
                      width=28, height=24).pack(side="right")
 
+        img = icon_image("snippets")
+        if img is not None:
+            ctk.CTkLabel(top, text="", image=img, fg_color="transparent",
+                         width=16, height=16).pack(side="left", padx=(0, 6))
         ctk.CTkLabel(top, text=i18n.t("snippets.title"), font=self._fonts.section,
                      text_color=T.TEXT, anchor="w").pack(side="left")
 

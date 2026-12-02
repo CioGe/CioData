@@ -1512,6 +1512,42 @@ def main():
     check("小框里叠加层按钮跟着缩（20px 方块会占满 2x2 的框还压住字）",
           "btn = max(12, min(BTN" in _ov_src and '"grip", btn)' in _ov_src)
 
+    # ---------- 13.7 侧栏卡片图标（PNG 线条画，随主题换墨色） ----------
+    import inspect as _inspect
+    from ui.widgets import (icon_image as _icon_img, ICON_SIZE as _icon_size,
+                           Card as _Card)
+    _icon_dir = os.path.join(_PROJECT, "assets", "icons")
+    _icon_names = ("ai_model", "snippets", "project", "data_source")
+    check("四个图标各有浅 / 深两版墨色（深色主题下黑线看不见）",
+          all(os.path.exists(os.path.join(_icon_dir, "%s_%s.png" % (n, s)))
+              for n in _icon_names for s in ("light", "dark")))
+    try:
+        from PIL import Image as _PImg
+        _sizes = {_PImg.open(os.path.join(_icon_dir, "%s_light.png" % n)).size
+                  for n in _icon_names}
+    except Exception:
+        _sizes = set()
+    check("图标存的是 2 倍图（512→18 的极端下采样会把细线糊成灰）",
+          _sizes == {(_icon_size * 2, _icon_size * 2)}, _sizes)
+    check("icon_image 能造出双色图，缺文件时返回 None 而不是抛异常",
+          _icon_img(_icon_names[0]) is not None and _icon_img("") is None
+          and _icon_img("no_such_icon") is None)
+    check("Card 支持 icon 参数（没有图标的卡片行为不变）",
+          "icon" in _inspect.signature(_Card.__init__).parameters)
+    _sn_src = open(os.path.join(_PROJECT, "ui", "sql_snippets.py"),
+                   encoding="utf-8").read()
+    check("片段面板标题走同一套图标", 'icon_image("snippets")' in _sn_src)
+    _sb_src = open(os.path.join(_PROJECT, "ui", "sidebar.py"),
+                   encoding="utf-8").read()
+    check("侧栏三张卡片都挂上了图标",
+          all(('icon="%s"' % n) in _sb_src for n in
+              ("project", "data_source", "ai_model")))
+    check("标题文案里不再带 emoji（图标已由图片提供，不能重复）",
+          all(not any(ch in i18n._STRINGS[lang][k] for ch in "💾📁🤖🧩")
+              for k in ("sidebar.project", "sidebar.data_source",
+                        "sidebar.ai_model", "snippets.title")
+              for lang in ("zh", "en")))
+
     check("style_of 接受字符串字号",
           _db.style_of({"body_size": "13"})["body_size"] == 13)
     check("style_of 丢弃非法对齐",

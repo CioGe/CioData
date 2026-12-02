@@ -23,10 +23,10 @@ _STRINGS = {
         "titlebar.lang_btn": "EN",
 
         # ==================== 侧栏 · 分区 ====================
-        "sidebar.project": "💾 项目",
-        "sidebar.data_source": "📁 数据源",
+        "sidebar.project": "项目",
+        "sidebar.data_source": "数据源",
         "sidebar.fields": "👁️ 显示字段",
-        "sidebar.ai_model": "🤖 AI 模型",
+        "sidebar.ai_model": "AI 模型",
 
         # ==================== 项目存档（project.py） ====================
         "project.save_as": "项目另存为...",
@@ -156,7 +156,7 @@ _STRINGS = {
         "log.copy_hint": "可全选复制",
 
         # ==================== SQL 片段 DIY 存储 ====================
-        "snippets.title": "🧩 SQL 语句 DIY 存储",
+        "snippets.title": "SQL 语句 DIY 存储",
         "snippets.hint": "「采用」把语句送入 SQL 编辑器",
         "snippets.slot_prefix": "槽位",
         "snippets.edit": "编辑",
@@ -458,10 +458,10 @@ _STRINGS = {
         "titlebar.lang_btn": "中文",
 
         # Sidebar sections
-        "sidebar.project": "💾 Project",
-        "sidebar.data_source": "📁 Data Source",
+        "sidebar.project": "Project",
+        "sidebar.data_source": "Data Source",
         "sidebar.fields": "👁️ Visible Fields",
-        "sidebar.ai_model": "🤖 AI Model",
+        "sidebar.ai_model": "AI Model",
 
         # Project archive (project.py)
         "project.save_as": "Save Project As...",
@@ -592,7 +592,7 @@ _STRINGS = {
         "log.copy_hint": "Select all to copy",
 
         # SQL Snippets (DIY storage)
-        "snippets.title": "🧩 SQL Snippets",
+        "snippets.title": "SQL Snippets",
         "snippets.hint": "Click Adopt to send SQL to the editor",
         "snippets.slot_prefix": "Slot",
         "snippets.edit": "Edit",

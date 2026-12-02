@@ -4,6 +4,7 @@
 所有颜色来自 ui.theme 的 (浅色, 暗色) 二元组令牌。
 """
 
+import os
 import tkinter.font as tkfont
 import customtkinter as ctk
 
@@ -58,10 +59,50 @@ class Fonts:
         self.mono_lg = ctk.CTkFont(family=mono, size=13)
 
 
+ICON_SIZE = 18        # 卡片标题左侧小图标的逻辑边长（px）
+
+_ICON_DIR = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "assets", "icons")
+_ICON_CACHE = {}
+
+
+def icon_image(name, size=ICON_SIZE):
+    """卡片标题用的小图标（PNG，线条画）。
+
+    每个图标备两份墨色：`*_light.png` 给浅色主题（近黑）、`*_dark.png` 给深色
+    主题（近白）。CTkImage 自带 light/dark 双图，切换外观模式时自动换，不用
+    监听主题事件去重建控件。
+
+    文件缺失或 Pillow 不可用时返回 None —— 调用方退化成纯文字标题，
+    绝不因为一个装饰性图标把侧栏搞崩。
+    """
+    if not name:
+        return None
+    key = (str(name), int(size))
+    if key in _ICON_CACHE:
+        return _ICON_CACHE[key]
+    img = None
+    light = os.path.join(_ICON_DIR, "%s_light.png" % name)
+    dark = os.path.join(_ICON_DIR, "%s_dark.png" % name)
+    if os.path.exists(light) and os.path.exists(dark):
+        try:
+            from PIL import Image
+            li, di = Image.open(light), Image.open(dark)
+            # 立刻解码，别把文件句柄留到 CTkImage 上（Windows 上会锁文件）
+            li.load()
+            di.load()
+            img = ctk.CTkImage(light_image=li, dark_image=di,
+                               size=(int(size), int(size)))
+        except Exception:
+            img = None
+    _ICON_CACHE[key] = img
+    return img
+
+
 class Card(ctk.CTkFrame):
     """白色圆角卡片 + 细边框。"""
 
-    def __init__(self, master, title: str = None, **kw):
+    def __init__(self, master, title: str = None, icon: str = None, **kw):
         super().__init__(
             master,
             fg_color=T.SURFACE,
@@ -72,8 +113,20 @@ class Card(ctk.CTkFrame):
         )
         self._body = None
         if title:
-            hdr = ctk.CTkLabel(self, text=title, font=FontsHolder.get().section, text_color=T.TEXT, anchor="w")
-            hdr.pack(fill="x", padx=14, pady=(12, 2))
+            img = icon_image(icon, ICON_SIZE) if icon else None
+            if img is not None:
+                # 图标 + 文字并排：图标走 CTkImage 的浅/深双图，切主题不用重建控件
+                hdr = ctk.CTkFrame(self, fg_color="transparent")
+                hdr.pack(fill="x", padx=14, pady=(12, 2))
+                ctk.CTkLabel(hdr, text="", image=img, fg_color="transparent",
+                             width=ICON_SIZE, height=ICON_SIZE
+                             ).pack(side="left", padx=(0, 6))
+                ctk.CTkLabel(hdr, text=title, font=FontsHolder.get().section,
+                             text_color=T.TEXT, anchor="w").pack(side="left")
+            else:
+                # 缺资源时退回纯文字标题，不能因为一个图标把整个侧栏搞白屏
+                hdr = ctk.CTkLabel(self, text=title, font=FontsHolder.get().section, text_color=T.TEXT, anchor="w")
+                hdr.pack(fill="x", padx=14, pady=(12, 2))
             self._body = ctk.CTkFrame(self, fg_color="transparent")
             self._body.pack(fill="both", expand=True, padx=14, pady=(0, 12))
 

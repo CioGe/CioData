@@ -54,7 +54,7 @@ class Sidebar(ctk.CTkFrame):
     # ==================== 项目 ====================
     def _build_project(self, parent):
         """项目存档：把当前数据 + 展示页图表整个打包/还原（逻辑见 project.py）。"""
-        card = Card(parent, title=i18n.t("sidebar.project"))
+        card = Card(parent, title=i18n.t("sidebar.project"), icon="project")
         card.pack(fill="x", padx=10, pady=(10, 8))
 
         GhostButton(card.body, text=i18n.t("project.save_as"),
@@ -80,7 +80,7 @@ class Sidebar(ctk.CTkFrame):
 
     # ==================== 数据源 ====================
     def _build_data_source(self, parent):
-        card = Card(parent, title=i18n.t("sidebar.data_source"))
+        card = Card(parent, title=i18n.t("sidebar.data_source"), icon="data_source")
         card.pack(fill="x", padx=10, pady=(0, 8))
 
         self.src_tabs = SegmentedButton(
@@ -198,7 +198,7 @@ class Sidebar(ctk.CTkFrame):
 
     # ==================== AI 模型 ====================
     def _build_llm(self, parent):
-        card = Card(parent, title=i18n.t("sidebar.ai_model"))
+        card = Card(parent, title=i18n.t("sidebar.ai_model"), icon="ai_model")
         card.pack(fill="x", padx=10, pady=8)
         card.body.grid_columnconfigure(0, weight=1)
         backend = self._settings.get("llm_backend", "openai")
@@ -293,8 +293,16 @@ class Sidebar(ctk.CTkFrame):
             _add_entry("openai_model")
 
     def set_ollama_models(self, models):
-        """扫描完成后更新模型下拉（主线程调用）。"""
-        self.ollama_model_menu.configure(values=models)
+        """扫描完成后更新模型下拉（主线程调用）。
+
+        下拉只在 ollama 后端下才创建；扫描任务是异步的，返回时后端可能已经
+        切走、或界面刚重建过，此时 self 上并没有 ollama_model_menu。
+        这种情况下静默跳过 —— 不能让一个后台回调把 AttributeError 抛到控制台。
+        """
+        menu = getattr(self, "ollama_model_menu", None)
+        if menu is None:
+            return
+        menu.configure(values=models)
         cur = (self.ollama_model_var.get() or "").strip()
         if models and (not cur or cur not in models):
             self.ollama_model_var.set(models[0])

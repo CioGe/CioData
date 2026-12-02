@@ -40,7 +40,7 @@ git clone <your-fork-or-this-repo>
 cd CioData
 python launcher.py             # auto-creates .venv, installs deps (mirror fallback), then runs
 # or: double-click run.bat (Windows)
-python selfcheck.py            # core self-checks (492 items)
+python selfcheck.py            # core self-checks (499 items)
 ```
 
 `launcher.py` uses your **system Python** (3.9–3.12 recommended; 3.12 best for `customtkinter`), creates a local `.venv`, installs `requirements.txt` with mirror fallback, and starts the app.
@@ -265,10 +265,10 @@ CioData/
 │   ├── sql_editor.py    # line-numbered highlighted editor
 │   ├── data_table.py    # paginated sortable table
 │   └── ...
-├── selfcheck.py         # core self-checks (492 items)
+├── selfcheck.py         # core self-checks (499 items)
 ├── generate_sample.py   # Chinese sample-data generator
 ├── generate_sample_en.py# English sample-data generator
-├── assets/              # icon + README screenshots (screenshot*.png)
+├── assets/              # logo, sidebar icons (icons/) + README screenshots
 ├── run.bat              # source launcher (Windows)
 ├── run.sh               # source launcher (macOS / Linux)
 ├── semantic_layer.example.yaml # semantic layer skeleton (shipped)
