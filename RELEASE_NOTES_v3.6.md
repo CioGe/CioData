@@ -162,7 +162,7 @@ switching and a Chinese/English toggle.
   templates now live in `config.py`, which is why output is far more stable.
 - Window icon is the project's own `icon.ico` (customtkinter's blue square no longer
   flashes in).
-- **390 fully paired Chinese/English UI strings** (159 before), covering every new screen.
+- **392 fully paired Chinese/English UI strings** (159 before), covering every new screen.
 - Window geometry, theme, language and the current page are all remembered.
 
 ### 10. Interaction fixes (second pass)
@@ -191,6 +191,17 @@ Six things that only show up in daily use:
   their axis, they just sit where you put them. Offsets are saved with the layout and
   *Reset positions* clears both kinds at once. Labels are skipped entirely above 40 elements
   per chart, and the plot reserves 10% headroom so they never clip the frame.
+- **Category names can be hidden outright.** A new *Show categories* checkbox drops the pie
+  rim labels and blanks the x-axis ticks (matplotlib would otherwise fall back to its own
+  numeric ticks). The setting is saved with the layout, and the key is omitted entirely when
+  it is at its default — old layouts upgrade without growing.
+- **Chart dialogs no longer get cut off on a small screen.** Everything in the config dialog
+  — colour swatches, preview and the bottom buttons — now lives in the same scroll region, so
+  the scrollbar really reaches the bottom instead of scrolling a strip while the rest is
+  clipped by the window. The dialog is resizable (double-click the title bar to maximise) and
+  its size is clamped to the screen, so it can never open with a slice already off-screen. The
+  value-format and pivot dialogs had the same three-band layout and the same defect; both are
+  fixed too.
 - **Tables look right in dark mode too.** Windows' default ttk theme (vista) paints the
   heading and the scrollbar troughs itself and ignores `background` / `troughcolor`, which
   left a white band above the grid plus white strips down the right and along the bottom.
@@ -235,7 +246,7 @@ fallback). Databricks is built in for the portable build; source users run
 
 ## Verification
 
-- **499 self-checks pass** without opening a window (pure logic: pivot/aggregation, chart
+- **507 self-checks pass** without opening a window (pure logic: pivot/aggregation, chart
   series, default palettes, value labels, dashboard layout, per-kind minimum tile size,
   sidebar icon assets, transparent-text plumbing, fact-sheet auditing, semantic
   compilation, project archive, session normalisation).
