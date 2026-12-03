@@ -46,7 +46,9 @@ class ModalDialog(ctk.CTkToplevel):
         self.result = None
         self._fonts = _f()
         self.title(title)
-        self.resizable(False, False)
+        # 可拉伸 / 最大化：小屏放不下时用户能把窗口拉大，双击标题栏即全屏
+        self.resizable(True, True)
+        self.minsize(320, 260)
         self.transient(master)
         self.configure(fg_color=T.BG)
         self._center(master, width, height)
@@ -67,8 +69,11 @@ class ModalDialog(ctk.CTkToplevel):
             mx, my = master.winfo_rootx(), master.winfo_rooty()
             mw, mh = master.winfo_width(), master.winfo_height()
             sw, sh = self.winfo_screenwidth(), self.winfo_screenheight()
+            # 屏幕放不下就贴边裁掉：宁可让内容进滚动条，也不能把窗口截没
+            w = max(320, min(w, sw - 60))
+            h = max(260, min(h, sh - 100))
             x = max(20, min(mx + (mw - w) // 2, sw - w - 20))
-            y = max(20, min(my + (mh - h) // 2, sh - h - 60))
+            y = max(10, min(my + (mh - h) // 2, sh - h - 40))
             self.geometry(f"{w}x{h}+{x}+{y}")
         except Exception:
             self.geometry(f"{w}x{h}")
@@ -96,9 +101,14 @@ class ModalDialog(ctk.CTkToplevel):
         return None
 
     # ---------- 通用控件 ----------
-    def footer(self, parent):
+    def footer(self, parent, padx=18):
+        """底部按钮条。
+
+        parent 是滚动区时传 padx=0 —— 滚动区自己已经有 18px 内边距，
+        再套一层就变成 36px，按钮会明显比内容缩进一截。
+        """
         bar = ctk.CTkFrame(parent, fg_color="transparent")
-        bar.pack(fill="x", padx=18, pady=(8, 14))
+        bar.pack(fill="x", padx=padx, pady=(8, 14))
         PrimaryButton(bar, text=i18n.t("common.ok"), command=self._ok,
                       width=96, height=32).pack(side="right")
         SubtleButton(bar, text=i18n.t("common.cancel"), command=self._cancel,
@@ -285,10 +295,12 @@ class ValueConfigDialog(ModalDialog):
         self.host = ctk.CTkFrame(body, fg_color="transparent")
         self.host.pack(fill="both", expand=True, pady=(8, 0))
 
-        self.preview = ctk.CTkLabel(self, text="", font=self._fonts.small,
+        # 汇总行与按钮必须在滚动区内：窗口被压矮时（小屏 / 用户拉小），
+        # 滚动区外的控件滚不到，按钮就再也点不着
+        self.preview = ctk.CTkLabel(body, text="", font=self._fonts.small,
                                     text_color=T.TEXT_2, anchor="w")
-        self.preview.pack(fill="x", padx=18, pady=(6, 0))
-        self.footer(self)
+        self.preview.pack(fill="x", pady=(6, 0))
+        self.footer(body, padx=0)
 
         self._build_block()
 
@@ -585,11 +597,13 @@ class ChartConfigDialog(ModalDialog):
         self._build_color_block()
         self._build_preview()
 
-        self.preview = ctk.CTkLabel(self, text="", font=self._fonts.tiny,
+        # 汇总行与按钮也放进滚动区：小屏上滚动条要能带到窗口最底部
+        # （否则按钮在滚动区外，窗口一矮就再也点不到）
+        self.preview = ctk.CTkLabel(self._body, text="", font=self._fonts.tiny,
                                     text_color=T.TEXT_3, anchor="w", justify="left",
                                     wraplength=660)
-        self.preview.pack(fill="x", padx=18, pady=(2, 0))
-        self.footer(self)
+        self.preview.pack(fill="x", pady=(2, 0))
+        self.footer(self._body, padx=0)
         self._render_values()
         self._render_filters()
         self.after(60, self._refresh)
@@ -717,56 +731,75 @@ class ChartConfigDialog(ModalDialog):
     # ---------- 预览 ----------
     def _build_preview(self):
         self._build_label_bar()
-        self.preview_box = ctk.CTkFrame(self, fg_color=T.SURFACE, corner_radius=8,
+        # 注意 parent 是滚动区（_body）：预览必须跟配置项同进退，
+        # 滚动条才能控制整个窗口的内容
+        self.preview_box = ctk.CTkFrame(self._body, fg_color=T.SURFACE, corner_radius=8,
                                         border_width=1, border_color=T.BORDER,
                                         height=_PREVIEW_H)
-        self.preview_box.pack(fill="x", padx=18, pady=(8, 0))
+        self.preview_box.pack(fill="x", pady=(8, 0))
         self.preview_box.pack_propagate(False)
         # 窗口还没上屏时宽高是 1x1，等 Tk 分配好尺寸再画
         self.preview_box.bind("<Configure>", lambda _e: self._schedule_preview())
 
     # ---------- 数据标注 ----------
     def _build_label_bar(self):
-        """预览上方的标注控制条：开关 / 字号 / 复位位置 + 拖动提示。"""
-        bar = ctk.CTkFrame(self, fg_color="transparent")
-        bar.pack(fill="x", padx=18, pady=(8, 0))
+        """预览上方的标注控制条：显隐开关 / 字号 / 复位位置 + 拖动提示。
+
+        分成两行：一行放「显示数值 / 显示分类」两个勾选框，一行放字号与
+        复位。全塞一行的话小屏（1366×768）下控件会被挤出可视区。
+        """
+        bar = ctk.CTkFrame(self._body, fg_color="transparent")
+        bar.pack(fill="x", pady=(8, 0))
         self._label_bar = bar
 
         lspec = DC.label_spec(self._spec)
+        cspec = DC.cat_spec(self._spec)
+
+        row1 = ctk.CTkFrame(bar, fg_color="transparent")
+        row1.pack(fill="x")
         self.label_var = ctk.BooleanVar(value=lspec["show"])
         ctk.CTkCheckBox(
-            bar, text=i18n.t("dash.label.show"), variable=self.label_var,
+            row1, text=i18n.t("dash.label.show"), variable=self.label_var,
             font=self._fonts.small, text_color=T.TEXT_2,
             checkbox_width=16, checkbox_height=16,
             command=self._on_label_toggle,
         ).pack(side="left")
+        # 分类名（饼图外圈名 / x 轴分类名）的整体显隐开关
+        self.cat_var = ctk.BooleanVar(value=cspec["show"])
+        ctk.CTkCheckBox(
+            row1, text=i18n.t("dash.label.show_cat"), variable=self.cat_var,
+            font=self._fonts.small, text_color=T.TEXT_2,
+            checkbox_width=16, checkbox_height=16,
+            command=self._on_cat_toggle,
+        ).pack(side="left", padx=(14, 0))
+        ctk.CTkLabel(row1, text=i18n.t("dash.label.hint"), font=self._fonts.tiny,
+                     text_color=T.TEXT_3).pack(side="right")
 
-        ctk.CTkLabel(bar, text=i18n.t("dash.label.size"), font=self._fonts.small,
-                     text_color=T.TEXT_2).pack(side="left", padx=(14, 4))
+        row2 = ctk.CTkFrame(bar, fg_color="transparent")
+        row2.pack(fill="x", pady=(2, 0))
+        ctk.CTkLabel(row2, text=i18n.t("dash.label.size"), font=self._fonts.small,
+                     text_color=T.TEXT_2).pack(side="left")
         sizes = [i18n.t("dash.label.auto")] + list(_LABEL_SIZES)
         cur = lspec["size"]
         self.label_size_menu = self.combo(
-            bar, sizes,
+            row2, sizes,
             str(cur) if cur > 0 else i18n.t("dash.label.auto"),
             command=self._on_label_size, width=72, height=26)
         self.label_size_menu.pack(side="left")
 
         # 分类文字（饼图外圈名 / x 轴分类名）的字号，和上面的数值标注分开
-        cspec = DC.cat_spec(self._spec)
-        ctk.CTkLabel(bar, text=i18n.t("dash.label.cat"), font=self._fonts.small,
+        ctk.CTkLabel(row2, text=i18n.t("dash.label.cat"), font=self._fonts.small,
                      text_color=T.TEXT_2).pack(side="left", padx=(12, 4))
         ccur = cspec["size"]
         self.cat_size_menu = self.combo(
-            bar, sizes,
+            row2, sizes,
             str(ccur) if ccur > 0 else i18n.t("dash.label.auto"),
             command=self._on_cat_size, width=72, height=26)
         self.cat_size_menu.pack(side="left")
 
-        SubtleButton(bar, text=i18n.t("dash.label.reset"),
+        SubtleButton(row2, text=i18n.t("dash.label.reset"),
                      command=self._reset_label_pos, width=76, height=26).pack(
             side="left", padx=(10, 0))
-        ctk.CTkLabel(bar, text=i18n.t("dash.label.hint"), font=self._fonts.tiny,
-                     text_color=T.TEXT_3).pack(side="right")
 
     def _labels_dict(self):
         labels = self._spec.get("labels")
@@ -777,6 +810,10 @@ class ChartConfigDialog(ModalDialog):
 
     def _on_label_toggle(self):
         self._labels_dict()["show"] = bool(self.label_var.get())
+        self._refresh()
+
+    def _on_cat_toggle(self):
+        self._cats_dict()["show"] = bool(self.cat_var.get())
         self._refresh()
 
     def _on_label_size(self, value):
@@ -905,9 +942,10 @@ class ChartConfigDialog(ModalDialog):
 
     # ---------- 颜色 ----------
     def _build_color_block(self):
-        box = ctk.CTkFrame(self, fg_color=T.SURFACE, corner_radius=8,
+        # parent 用滚动区（_body），保证滚动条覆盖到配色区
+        box = ctk.CTkFrame(self._body, fg_color=T.SURFACE, corner_radius=8,
                            border_width=1, border_color=T.BORDER)
-        box.pack(fill="x", padx=18, pady=(6, 0))
+        box.pack(fill="x", pady=(6, 0))
         self._color_box = box
 
         top = ctk.CTkFrame(box, fg_color="transparent")
@@ -1230,9 +1268,10 @@ class ChartConfigDialog(ModalDialog):
         spec["label"] = self.name_entry.get().strip()
         spec["filters"] = [f for f in (spec.get("filters") or []) if f.get("values")]
         spec["values"] = [v for v in (spec.get("values") or []) if v.get("column")]
-        # 没调过分类字号、也没拖过分类文字，就别往 layout.json 里塞空壳
+        # 没调过分类字号、没拖过分类文字、也没关过分类名，就别往 layout.json 里塞空壳
         cats = spec.get("cats")
-        if isinstance(cats, dict) and not cats.get("size") and not cats.get("offsets"):
+        if (isinstance(cats, dict) and cats.get("show", True)
+                and not cats.get("size") and not cats.get("offsets")):
             spec.pop("cats", None)
         spec.update(DB.style_of(spec))
         return spec
@@ -1303,10 +1342,12 @@ class PivotConfigDialog(ModalDialog):
         self._style = _StyleBlock(self, body, self._spec, self._refresh,
                                   body_label_key="dash.style.pivot_body")
 
-        self.preview = ctk.CTkLabel(self, text="", font=self._fonts.small,
+        # 汇总行与按钮必须在滚动区内：窗口被压矮时（小屏 / 用户拉小），
+        # 滚动区外的控件滚不到，按钮就再也点不着
+        self.preview = ctk.CTkLabel(body, text="", font=self._fonts.small,
                                     text_color=T.TEXT_2, anchor="w")
-        self.preview.pack(fill="x", padx=18, pady=(6, 0))
-        self.footer(self)
+        self.preview.pack(fill="x", pady=(6, 0))
+        self.footer(body, padx=0)
         self._render_values()
         self._render_filters()
         self.after(50, self._refresh)

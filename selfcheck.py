@@ -1252,6 +1252,25 @@ def main():
           and _dc.cat_offset({"cats": {"offsets": {"c0": [12, -5]}}}, "c0")
           == (12.0, -5.0))
 
+    check("分类名缺省显示、可整体隐藏（cats.show）",
+          _dc.cat_spec({})["show"] is True
+          and _dc.cat_spec({"cats": {"show": False}})["show"] is False)
+    _f12 = _MFig(figsize=(4, 3))
+    _a12 = _f12.add_subplot(111)
+    _dc.draw_chart(_a12, _f12, _fake,
+                   {"ctype": "bar", "cats": {"show": False}}, {})
+    _txts12 = [str(t.get_text()) for t in _a12.get_xticklabels()]
+    check("隐藏分类后柱状图 x 轴刻度全部为空",
+          all(not s.strip() for s in _txts12), _txts12)
+    _f13 = _MFig(figsize=(4, 3))
+    _a13 = _f13.add_subplot(111)
+    _dc.draw_chart(_a13, _f13,
+                   {"x": ["a", "b"], "series": [{"name": "s", "values": [3.0, 1.0]}]},
+                   {"ctype": "pie", "cats": {"show": False}}, {})
+    _pie_txts = [str(t.get_text()) for t in _a13.texts]
+    check("隐藏分类后饼图外圈不再出现分类名",
+          "a" not in _pie_txts and "b" not in _pie_txts, _pie_txts)
+
     _f9 = _MFig(figsize=(4, 3))
     _a9 = _f9.add_subplot(111)
     _dc.draw_chart(_a9, _f9, _fake,
@@ -1314,6 +1333,20 @@ def main():
     check("复位会同时清掉分类文字的偏移",
           '_labels_dict().pop("offsets", None)' in _dd_src2
           and 'cats.pop("offsets", None)' in _dd_src2)
+    check("控制条能整体开关分类名（显示分类）",
+          "_on_cat_toggle" in _dd_src2 and "dash.label.show_cat" in _dd_src2)
+    check("配置弹窗可拉伸/最大化，且不超出屏幕（小屏截断修复）",
+          "self.resizable(True, True)" in _dd_src2
+          and "min(h, sh - 100)" in _dd_src2)
+    check("图表配置弹窗的配色/预览/按钮全部在滚动区内（滚动条管整个窗口）",
+          "self.footer(self._body, padx=0)" in _dd_src2
+          and "ctk.CTkFrame(self._body, fg_color=T.SURFACE" in _dd_src2
+          and "CTkLabel(self._body" in _dd_src2)
+    check("数值 / 透视表弹窗同样把按钮放进滚动区（同一类截断 bug）",
+          _dd_src2.count("self.footer(body, padx=0)") == 2,
+          _dd_src2.count("self.footer(body, padx=0)"))
+    check("按钮条落在滚动区时不再叠加内边距（否则比内容多缩进 18px）",
+          "def footer(self, parent, padx=18)" in _dd_src2)
     check("预览里可以拖动数值标注",
           all(k in _dd_src2 for k in ("_hit_label", "_on_preview_press",
                                       "_on_preview_motion", "_on_preview_release")))
@@ -1343,8 +1376,9 @@ def main():
     check("重画时保留用户展开的步骤",
           "self._open" in _rlv_src)
 
-    _lab_keys = ("dash.label.show", "dash.label.size", "dash.label.auto",
-                 "dash.label.reset", "dash.label.hint", "dash.label.cat")
+    _lab_keys = ("dash.label.show", "dash.label.show_cat", "dash.label.size",
+                  "dash.label.auto", "dash.label.reset", "dash.label.hint",
+                  "dash.label.cat")
     _miss2 = [k for k in _lab_keys if k not in zh_keys or k not in en_keys]
     check("标注相关文案 i18n 齐全", not _miss2, _miss2)
     _log_keys = ("log.step.opts", "log.meta", "log.running")

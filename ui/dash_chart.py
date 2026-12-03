@@ -14,9 +14,9 @@ spec 里与外观相关的字段（都可缺省）：
                s{i} = 第 i 个系列的默认色；i{j} = 第 j 个元素的色（盖过系列色）
   labels       {"show": bool, "size": 0|5..28, "offsets": {"l0.2": [dx, dy]}}
                数值标注：是否显示 / 字号（0 = 跟随图内文字 −1）/ 拖动后的位置（pt）
-  cats         {"size": 0|5..28, "offsets": {"c0.2": [dx, dy]}}
-               分类文字（饼图外圈标签、柱折线的 x 轴分类名）：字号（0 = 跟随
-               图内文字）/ 拖动后的位置（pt，叠在 transform 上，不改布局）
+  cats         {"show": bool, "size": 0|5..28, "offsets": {"c0.2": [dx, dy]}}
+               分类文字（饼图外圈标签、柱折线的 x 轴分类名）：是否显示 / 字号
+               （0 = 跟随图内文字）/ 拖动后的位置（pt，叠在 transform 上，不改布局）
 """
 
 from __future__ import annotations
@@ -165,7 +165,7 @@ def _draw_labels(ax, items, spec, color, va="bottom"):
 # 下次 draw 还会被拉回去。所以这里改成「叠一个 pt 偏移 transform」——位置照旧由
 # matplotlib 算，抬手只改偏移量，既不破坏布局也不会跟坐标系脱节。
 def cat_spec(spec):
-    """spec["cats"] 洗成 {"size": int, "offsets": {}}；size=0 表示跟随图内字号。"""
+    """spec["cats"] 洗成 {"show": bool, "size": int, "offsets": {}}；size=0 表示跟随图内字号。"""
     raw = spec.get("cats")
     raw = raw if isinstance(raw, dict) else {}
     offs = raw.get("offsets")
@@ -175,7 +175,9 @@ def cat_spec(spec):
         size = int(raw.get("size") or 0)
     except Exception:
         size = 0
-    return {"size": size, "offsets": offs}
+    show = raw.get("show")
+    return {"show": True if show is None else bool(show),
+            "size": size, "offsets": offs}
 
 
 def cat_size(spec):
@@ -267,6 +269,7 @@ def draw_chart(ax, fig, data, spec, style=None):
     ctype = spec.get("ctype", "bar")
     if not series:
         raise ValueError("no series")
+    _cat = cat_spec(spec)
 
     # 统一文字族：body_font 只影响图内文字，不影响窗口
     if font:
@@ -301,7 +304,7 @@ def draw_chart(ax, fig, data, spec, style=None):
         # 自己算，用户拖不动。这里改成自己的 annotate，和柱/折线同一套标注机制。
         _before = list(ax.texts)
         _res = ax.pie(
-            vals, labels=labels, autopct=None,
+            vals, labels=labels if _cat["show"] else None, autopct=None,
             textprops={"fontsize": fs, "color": fg,
                        **({"family": font} if font else {})},
             colors=cols, startangle=90, counterclock=False)
@@ -408,8 +411,12 @@ def draw_chart(ax, fig, data, spec, style=None):
 
     labels = [str(v) for v in x]
     rot = 35 if len(labels) > 10 else 0
-    ax.set_xticklabels(labels, rotation=rot, ha="right" if rot else "center",
-                       fontsize=max(5, fs - (1 if rot else 0)))
+    if _cat["show"]:
+        ax.set_xticklabels(labels, rotation=rot, ha="right" if rot else "center",
+                           fontsize=max(5, fs - (1 if rot else 0)))
+    else:
+        # 分类名隐藏：刻度必须显式置空，否则 matplotlib 会掉出数字刻度
+        ax.set_xticklabels([""] * len(labels))
     if font:
         for lb in ax.get_xticklabels():
             lb.set_fontfamily(font)
@@ -429,7 +436,6 @@ def draw_chart(ax, fig, data, spec, style=None):
         pass
 
     # x 轴分类名：可单独调字号、可拖动（位置仍由 axis 摆，只叠一个 pt 偏移）
-    _cat = cat_spec(spec)
     for j, lb in enumerate(ax.get_xticklabels()):
         try:
             key = f"c{j}"
