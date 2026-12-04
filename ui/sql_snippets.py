@@ -21,7 +21,7 @@ MAX_NAME_DISPLAY = 22   # 名称显示最大字符数，超出以 … 省略（�
 
 
 class SqlSnippetsPanel(ctk.CTkFrame):
-    def __init__(self, master, on_adopt=None, on_status=None, **kw):
+    def __init__(self, master, on_adopt=None, on_status=None, on_change=None, **kw):
         super().__init__(
             master, fg_color=T.SURFACE, border_width=1,
             border_color=T.BORDER, corner_radius=T.RADIUS, **kw,
@@ -29,6 +29,7 @@ class SqlSnippetsPanel(ctk.CTkFrame):
         self._fonts = FontsHolder.get()
         self._on_adopt = on_adopt
         self._on_status = on_status
+        self._on_change = on_change
         self._len = DEFAULT_SLOTS
         self._slots = [{"name": "", "sql": ""} for _ in range(DEFAULT_SLOTS)]
 
@@ -163,6 +164,21 @@ class SqlSnippetsPanel(ctk.CTkFrame):
         self._len = n
         self._rebuild_rows()
 
+    # ==================== 变更通知 ====================
+    def _changed(self):
+        """用户动作改了槽位内容（不含 set_slots 还原）→ 通知主窗「项目已改动」。
+
+        set_slots 只在「加载项目 / 切语言重建」时被调用，那是还原而不是编辑，
+        所以它**不**发通知 —— 否则一加载项目就立刻变成「有未保存改动」。
+        """
+        cb = getattr(self, "_on_change", None)
+        if cb is None:
+            return
+        try:
+            cb()
+        except Exception:
+            pass
+
     # ==================== 槽位增减 ====================
     def _inc_slots(self):
         if self._len >= MAX_SLOTS:
@@ -171,12 +187,15 @@ class SqlSnippetsPanel(ctk.CTkFrame):
         while len(self._slots) < self._len:
             self._slots.append({"name": "", "sql": ""})
         self._rebuild_rows()
+        self._changed()          # 多了一个空槽位 —— get_slots() 的结果变了
 
     def _dec_slots(self):
         if self._len <= MIN_SLOTS:
             return
         self._len -= 1          # 仅隐藏最后一项，数据保留在 self._slots 中
         self._rebuild_rows()
+        # 故意不发变更通知：减槽位只改可见数量，get_slots() 一字不变，
+        # 存出来的项目文件和之前完全一样 —— 不该因此提示「有未保存改动」。
 
     # ==================== 行为 ====================
     def _adopt(self, idx):
@@ -224,12 +243,14 @@ class SqlSnippetsPanel(ctk.CTkFrame):
                 "sql": sql_box.get("1.0", "end-1c"),
             }
             self._refresh_row(idx)
+            self._changed()
             win.destroy()
             self._toast(i18n.t("snippets.toast_saved"))
 
         def _clear():
             self._slots[idx] = {"name": "", "sql": ""}
             self._refresh_row(idx)
+            self._changed()
             win.destroy()
 
         btns = ctk.CTkFrame(win, fg_color="transparent")

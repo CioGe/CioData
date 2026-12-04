@@ -1588,6 +1588,43 @@ def main():
     check("旧 settings 里的片段残留键会被清掉（迁移不报错、不占体积）",
           'self._data.pop("sql_snippets", None)' in _set_src
           and 'self._data.pop("sql_snippet_slots", None)' in _set_src)
+
+    # ---------- 关窗前的「保存项目」提示 ----------
+    _wdg_src = open(os.path.join(_PROJECT, "ui", "widgets.py"),
+                    encoding="utf-8").read()
+    check("关窗确认框有三个出口（保存 / 不保存 / 取消）",
+          "def ask_save_on_exit" in _wdg_src
+          and all(('done("%s")' % v) in _wdg_src for v in ("save", "discard"))
+          and "lambda: done(None)" in _wdg_src)
+    check("关窗确认框按钮文案走 i18n，不用系统语言",
+          'i18n.t("common.save")' in _wdg_src
+          and 'i18n.t("common.dont_save")' in _wdg_src
+          and 'i18n.t("project.close_dirty_body")' in _wdg_src)
+    check("主窗只在校验 dirty 后弹确认框",
+          "if self._dirty:" in _app_src
+          and "ask_save_on_exit(self)" in _app_src)
+    check("取消 / 保存失败时窗口不关（返回前先 return）",
+          "if choice is None:" in _app_src
+          and "if choice == \"save\" and not self._save_project_sync():" in _app_src)
+    check("关窗保存走同步路径，不排后台任务",
+          "def _save_project_sync" in _app_src
+          and "self.tasks.run" not in
+          _app_src.split("def _save_project_sync")[1].split("def _on_close")[0])
+    check("片段编辑会置脏，还原不会（set_slots 不发通知）",
+          "self._changed()" in _sn_src
+          and "self._changed()" not in
+          _sn_src.split("def set_slots")[1].split("def _changed")[0])
+    check("切片数量减少不算改动（get_slots 结果不变，别误报）",
+          "self._changed()" not in
+          _sn_src.split("def _dec_slots")[1].split("def _")[0])
+    check("保存成功 / 加载项目后清掉脏标记",
+          _app_src.count("self._dirty = False") >= 3)
+    check("两条保存路径复用同一份 ctx（不会各算一套）",
+          _app_src.count("self._project_ctx()") == 2)
+    check("关窗提示的三条文案中英齐全",
+          all(k in i18n._STRINGS["zh"] and k in i18n._STRINGS["en"] for k in
+              ("project.close_dirty_title", "project.close_dirty_body",
+               "project.close_dirty_hint", "common.save", "common.dont_save")))
     _sb_src = open(os.path.join(_PROJECT, "ui", "sidebar.py"),
                    encoding="utf-8").read()
     check("侧栏三张卡片都挂上了图标",

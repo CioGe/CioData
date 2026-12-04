@@ -15,7 +15,7 @@ import customtkinter as ctk
 
 from . import theme as T
 from . import appicon
-from .widgets import FontsHolder, Fonts, GhostButton
+from .widgets import FontsHolder, Fonts, GhostButton, ask_save_on_exit
 from .tasks import TaskRunner, TaskFailed
 from .sidebar import Sidebar
 from .workspace import Workspace
@@ -122,6 +122,10 @@ class App(ctk.CTk):
         self._run_queue = queue.Queue()  # 工作线程 → 主线程的日志快照（见 _pump_runs）
         self._chat_tab = "chat"        # 语言重建时保留 Tab 状态
         self._project_path = ""        # 当前项目文件（另存为时用来预填文件名）
+        # 「自上次存项目以来，SQL 片段或展示页被改过」——关窗时据此提示保存。
+        # 只有这两个信号会置位（片段的 on_change、展示页的 _on_dashboard_change），
+        # 保存成功 / 加载项目后清掉；切语言重建界面不会碰它。
+        self._dirty = False
         self._restore_semantic()
 
         # ---------- 会话恢复 ----------
@@ -254,6 +258,7 @@ class App(ctk.CTk):
             right,
             on_adopt=self._adopt_sql_only,
             on_status=self._set_status,
+            on_change=self._mark_dirty,
         )
         self.snippets.grid(row=0, column=0, sticky="nsew", padx=8, pady=(8, 4))
 
@@ -337,8 +342,17 @@ class App(ctk.CTk):
         except Exception:
             pass
 
+    def _mark_dirty(self):
+        """SQL 片段或展示页被改过（插入/删除/拖动/改配置/编辑槽位）。
+
+        只在关窗时读取，用来决定要不要提示「保存项目」。故意不做精细的
+        「改回原样算不算脏」判断：宁可多提示一次，也别让人以为存过了。
+        """
+        self._dirty = True
+
     def _on_dashboard_change(self, layout):
         self._dashboard_layout = layout
+        self._mark_dirty()
 
     def _refresh_page_btn(self):
         if not hasattr(self, "page_btn"):
@@ -714,6 +728,50 @@ class App(ctk.CTk):
             self.settings.set("project_dir", folder)
             self.settings.save()
 
+    def _project_ctx(self):
+        """把界面状态收成项目 ctx。
+
+        **必须在主线程调用**：下面每一项都在读 Tk 控件，后台线程碰不得。
+        抽成独立方法是给「关窗时同步保存」复用 —— 那条路径不能走后台任务
+        （窗口马上就没了，回调没有机会执行）。
+        """
+        layout = self._dashboard_layout or {}
+        if getattr(self, "dashboard", None) is not None:
+            try:
+                layout = self.dashboard.get_layout()
+            except Exception:
+                pass
+        try:
+            sql = self.workspace.get_sql()
+        except Exception:
+            sql = ""
+        try:
+            cols = [str(c) for c in self.sidebar.get_visible_columns()]
+        except Exception:
+            cols = []
+        try:
+            page, page_size = int(self.workspace.table.page), int(self.workspace.table.page_size)
+        except Exception:
+            page, page_size = 1, self.settings.get("page_size", config.DEFAULT_PAGE_SIZE)
+
+        return project.collect(
+            self.loaded_df,
+            source=self._session_source,
+            source_name=self.source_name,
+            sql=sql,
+            result_sql=self._result_sql,
+            visible_columns=cols,
+            page=page,
+            page_size=page_size,
+            layout=layout,
+            language=i18n.current(),
+            theme=str(self.settings.get("theme", "light")),
+            semantic_path=self.semantic_path,
+            semantic_name=self.semantic_name,
+            page_name=self.page,
+            sql_snippets=self.snippets.get_slots(),
+        )
+
     def _project_save(self):
         if self.loaded_df is None:
             msg = i18n.t("project.need_data")
@@ -735,43 +793,7 @@ class App(ctk.CTk):
         if not path.lower().endswith(project.EXT):
             path += project.EXT
 
-        # 界面状态在**主线程**先快照好，后台线程只碰数据，不读任何 Tk 控件
-        layout = self._dashboard_layout or {}
-        if getattr(self, "dashboard", None) is not None:
-            try:
-                layout = self.dashboard.get_layout()
-            except Exception:
-                pass
-        try:
-            sql = self.workspace.get_sql()
-        except Exception:
-            sql = ""
-        try:
-            cols = [str(c) for c in self.sidebar.get_visible_columns()]
-        except Exception:
-            cols = []
-        try:
-            page, page_size = int(self.workspace.table.page), int(self.workspace.table.page_size)
-        except Exception:
-            page, page_size = 1, self.settings.get("page_size", config.DEFAULT_PAGE_SIZE)
-
-        ctx = project.collect(
-            self.loaded_df,
-            source=self._session_source,
-            source_name=self.source_name,
-            sql=sql,
-            result_sql=self._result_sql,
-            visible_columns=cols,
-            page=page,
-            page_size=page_size,
-            layout=layout,
-            language=i18n.current(),
-            theme=str(self.settings.get("theme", "light")),
-            semantic_path=self.semantic_path,
-            semantic_name=self.semantic_name,
-            page_name=self.page,
-            sql_snippets=self.snippets.get_slots(),
-        )
+        ctx = self._project_ctx()
 
         def work():
             try:
@@ -781,6 +803,7 @@ class App(ctk.CTk):
 
         def on_success(_ok):
             self._project_path = path
+            self._dirty = False          # 已经落盘，关窗时不用再问
             self._remember_project_dir(path)
             name = os.path.basename(path)
             self.sidebar.set_project_name(name)
@@ -921,6 +944,10 @@ class App(ctk.CTk):
                      name=name)
         self.workspace.show_msg(msg, "warn" if replay_err else "ok")
         self._set_status(msg)
+        # 刚打开的项目就是「已保存」状态。注意这一步必须放在最后：
+        # 还原过程中 set_slots / load_layout 不该把 dirty 置起来，但万一有
+        # after() 回调漏进来，这里兜一次底。
+        self._dirty = False
 
     # ==================== 图表 ====================
     # 数据处理页不再提供「一键出图」入口：图表统一在数据展示页插入，
@@ -1512,7 +1539,62 @@ class App(ctk.CTk):
         return session.normalize(snap) or session.empty_session()
 
     # ==================== 关闭 ====================
+    def _save_project_sync(self):
+        """关窗路径上的同步保存。返回 True = 已写盘；False = 用户取消或保存失败。
+
+        这里**不能**走 tasks 后台线程：窗口马上就要销毁，回调排不上队，
+        用户会以为「点了保存」而实际上什么都没写出去。
+        """
+        if self.loaded_df is None:
+            # 没有数据就没有可存的项目（数据是项目的主体），提示后不退出
+            msg = i18n.t("project.need_data")
+            self.workspace.show_msg(msg, "warn")
+            self._set_status(msg)
+            return False
+
+        path = self._project_path
+        if not path:
+            path = filedialog.asksaveasfilename(
+                title=i18n.t("project.save_title"),
+                defaultextension=project.EXT,
+                initialfile=project.suggest_name(self.source_name, ""),
+                initialdir=self._project_dir(),
+                filetypes=[(i18n.t("project.filetype"), "*" + project.EXT)],
+            )
+            if not path:
+                return False
+            if not path.lower().endswith(project.EXT):
+                path += project.EXT
+
+        try:
+            project.save(path, self._project_ctx())
+        except project.ProjectError as e:
+            msg = i18n.t("project.save_failed", err=_project_reason(e))
+            self.workspace.show_msg(msg, "error")
+            self._set_status(msg)
+            return False
+        except Exception as e:
+            msg = i18n.t("project.save_failed", err=str(e))
+            self.workspace.show_msg(msg, "error")
+            self._set_status(msg)
+            return False
+
+        self._project_path = path
+        self._remember_project_dir(path)
+        self.sidebar.set_project_name(os.path.basename(path))
+        return True
+
     def _on_close(self):
+        # SQL 片段与展示页现在**只随项目文件走**（settings 里不再有副本），
+        # 直接关掉就等于把它们丢掉 —— 有改动就先问一句。
+        # 没加载数据时不问：那时存不了项目，问了也是死路（见 _save_project_sync）。
+        if self._dirty:
+            choice = ask_save_on_exit(self)
+            if choice is None:                      # 取消：窗口留在原地
+                return
+            if choice == "save" and not self._save_project_sync():
+                return                              # 没存成（取消/失败）就别关
+            self._dirty = False
         try:
             self.settings.set("window_geometry", self.geometry())
             self.settings.set("session", self._session_snapshot())

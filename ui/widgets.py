@@ -228,3 +228,89 @@ class _FontsHolder:
 
 
 FontsHolder = _FontsHolder
+
+
+def ask_save_on_exit(master):
+    """关窗前的三选一确认：保存项目 / 不保存 / 取消。
+
+    返回 "save" / "discard" / None（取消，或直接把对话框关掉）。
+
+    为什么不用 tkinter.messagebox：它的按钮文字跟**系统语言**走，界面切了英文
+    它还是「是/否/取消」；样式也和本应用其它对话框不是一套。这里自绘一个，
+    文案走 i18n，尺寸按内容算，屏幕放不下就贴边收进去。
+    """
+    import i18n
+
+    fonts = FontsHolder.get()
+    dlg = ctk.CTkToplevel(master)
+    dlg.title(i18n.t("project.close_dirty_title"))
+    dlg.resizable(False, False)
+    dlg.configure(fg_color=T.BG)
+    try:
+        dlg.transient(master)
+    except Exception:
+        pass
+
+    result = {"value": None}
+
+    def done(value):
+        result["value"] = value
+        try:
+            dlg.grab_release()
+        except Exception:
+            pass
+        try:
+            dlg.destroy()
+        except Exception:
+            pass
+
+    box = ctk.CTkFrame(dlg, fg_color=T.SURFACE, corner_radius=T.RADIUS,
+                       border_width=1, border_color=T.BORDER)
+    box.pack(fill="both", expand=True, padx=14, pady=14)
+
+    ctk.CTkLabel(box, text=i18n.t("project.close_dirty_body"),
+                 font=fonts.body, text_color=T.TEXT, anchor="w",
+                 justify="left", wraplength=372).pack(
+        fill="x", padx=16, pady=(16, 6))
+    ctk.CTkLabel(box, text=i18n.t("project.close_dirty_hint"),
+                 font=fonts.small, text_color=T.TEXT_2, anchor="w",
+                 justify="left", wraplength=372).pack(
+        fill="x", padx=16, pady=(0, 12))
+
+    bar = ctk.CTkFrame(box, fg_color="transparent")
+    bar.pack(fill="x", padx=16, pady=(0, 14))
+    # pack(side="right") 先入先占最右：视觉顺序是 [取消][不保存][保存]
+    PrimaryButton(bar, text=i18n.t("common.save"), width=84, height=30,
+                  command=lambda: done("save")).pack(side="right")
+    SubtleButton(bar, text=i18n.t("common.dont_save"), width=84,
+                 command=lambda: done("discard")).pack(side="right", padx=(0, 8))
+    SubtleButton(bar, text=i18n.t("common.cancel"), width=72,
+                 command=lambda: done(None)).pack(side="right", padx=(0, 8))
+
+    dlg.protocol("WM_DELETE_WINDOW", lambda: done(None))
+
+    # 尺寸按内容算，再夹进屏幕：宁可贴边也不能让按钮跑到屏幕外
+    try:
+        dlg.update_idletasks()
+        w = max(428, dlg.winfo_reqwidth())
+        h = max(176, dlg.winfo_reqheight())
+        sw, sh = dlg.winfo_screenwidth(), dlg.winfo_screenheight()
+        w, h = min(w, sw - 60), min(h, sh - 100)
+        mx, my = master.winfo_rootx(), master.winfo_rooty()
+        mw, mh = master.winfo_width(), master.winfo_height()
+        x = max(20, min(mx + (mw - w) // 2, sw - w - 20))
+        y = max(10, min(my + (mh - h) // 2, sh - h - 40))
+        dlg.geometry("%dx%d+%d+%d" % (w, h, x, y))
+    except Exception:
+        dlg.geometry("440x190")
+
+    try:
+        dlg.grab_set()
+        dlg.lift()
+        dlg.focus_force()
+    except Exception:
+        pass
+
+    master.wait_window(dlg)
+    return result["value"]
+
