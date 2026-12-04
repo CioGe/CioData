@@ -40,7 +40,7 @@ git clone <your-fork-or-this-repo>
 cd CioData
 python launcher.py             # auto-creates .venv, installs deps (mirror fallback), then runs
 # or: double-click run.bat (Windows)
-python selfcheck.py            # core self-checks (514 items)
+python selfcheck.py            # core self-checks (524 items)
 ```
 
 `launcher.py` uses your **system Python** (3.9–3.12 recommended; 3.12 best for `customtkinter`), creates a local `.venv`, installs `requirements.txt` with mirror fallback, and starts the app.
@@ -80,6 +80,8 @@ A `.cioproj` is a plain zip (rename it to `.zip` and unzip it): `meta.json` (sou
 **A project is not the same as session restore**: the session snapshot (`settings.json` → `session`) is a few KB and only stores a source reference plus view state, so it breaks the moment the file is gone; a project carries the data with it, which is what you use to deliver, archive or hand over. Opening a project clears the current AI chat and run log (new project, new context) but leaves your UI language and theme alone.
 
 Writes go to a temp file in the same folder and are atomically swapped in, so a crash can't corrupt the previous project. Bad files, missing data and files written by a newer version each produce one clear message instead of a crash. A project file contains your real data — think before sharing it.
+
+**Closing asks you to save**: if the SQL snippets or the dashboard changed during this session, clicking `✕` first asks *Save / Don't save / Cancel*. Save writes straight into the current project (or opens *Save Project As* when there isn't one) and only then quits; a failed save or Cancel keeps the window open.
 
 ### New: SQL Snippet Storage (v3.4)
 
@@ -265,7 +267,7 @@ CioData/
 │   ├── sql_editor.py    # line-numbered highlighted editor
 │   ├── data_table.py    # paginated sortable table
 │   └── ...
-├── selfcheck.py         # core self-checks (514 items)
+├── selfcheck.py         # core self-checks (524 items)
 ├── generate_sample.py   # Chinese sample-data generator
 ├── generate_sample_en.py# English sample-data generator
 ├── assets/              # logo, sidebar icons (icons/) + README screenshots

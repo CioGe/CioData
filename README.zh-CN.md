@@ -40,7 +40,7 @@ git clone <your-fork-or-this-repo>
 cd CioData
 python launcher.py             # 自动创建 .venv、装依赖（多镜像回退）后启动
 # 或直接双击 run.bat（Windows）
-python selfcheck.py            # 核心逻辑自检（514 项）
+python selfcheck.py            # 核心逻辑自检（524 项）
 ```
 
 `launcher.py` 使用**本机 Python**（推荐 3.12；3.9–3.12 均可，`customtkinter` 在 3.12 上最稳），自动创建本地 `.venv`、按 `requirements.txt` 安装依赖（清华/阿里/官方镜像自动回退），然后启动应用。
@@ -80,6 +80,8 @@ python selfcheck.py            # 核心逻辑自检（514 项）
 **项目 ≠ 关闭后恢复会话**：会话快照（`settings.json` → `session`）只有几 KB，只记数据源引用和视图状态，源文件没了就恢复不了；项目文件把数据一起带走，用于交付/归档/备份。加载项目会清空当前 AI 对话与运行日志（换项目即换上下文），但不改界面语言和主题。
 
 写入是「先写同目录临时文件再原子替换」，中途断电不会毁掉旧项目；坏文件、缺数据、更高版本创建的文件都只给一句明确提示，不会崩。项目文件含真实数据，发人前请自行判断。
+
+**关窗前会提醒保存**：本次运行中动过 SQL 片段或数据展示页的话，点 `✕` 会先问「保存 / 不保存 / 取消」。选保存就直接写进当前项目（没存过则弹另存为），存成功才退出；保存失败或取消都不关窗。
 
 ### 新增：SQL 语句 DIY 存储（v3.4）
 
@@ -266,7 +268,7 @@ CioData/
 │   ├── sql_editor.py    # 行号 + 高亮编辑器
 │   ├── data_table.py    # 分页排序表格
 │   └── ...
-├── selfcheck.py         # 自检（514 项）
+├── selfcheck.py         # 自检（524 项）
 ├── generate_sample.py   # 中文示例数据生成
 ├── generate_sample_en.py# 英文示例数据生成
 ├── assets/              # 图标、侧栏小图标（icons/）与 README 截图

@@ -92,6 +92,13 @@ deleted.
   `sql_snippet_slots` keys in an old `settings.json` are dropped on the next save, and slots
   are **not** kept if you close the app without ever saving a project. Loading an older
   project that lacks the field simply resets the panel to ten empty slots.
+- **Closing the window now offers to save.** Because snippets and the dashboard live only in
+  the project file, quitting after editing them used to lose the work silently. If either
+  changed during the session, `✕` now opens a three-way prompt — *Save / Don't save / Cancel*.
+  Save writes straight into the current project (or opens *Save Project As* when there is
+  none) and quits only once the file is on disk; a failed save or Cancel leaves the window
+  open. Switching language or theme rebuilds the UI but does **not** count as a change, and
+  with no data loaded there is nothing to save so the prompt is skipped.
 
 - The result table is **not** stored — it is recomputed by replaying the last SQL against
   the restored data, so the view can never disagree with the data.
@@ -254,7 +261,7 @@ fallback). Databricks is built in for the portable build; source users run
 
 ## Verification
 
-- **514 self-checks pass** without opening a window (pure logic: pivot/aggregation, chart
+- **524 self-checks pass** without opening a window (pure logic: pivot/aggregation, chart
   series, default palettes, value labels, dashboard layout, per-kind minimum tile size,
   sidebar icon assets, transparent-text plumbing, fact-sheet auditing, semantic
   compilation, project archive, session normalisation).
