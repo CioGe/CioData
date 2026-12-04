@@ -35,9 +35,7 @@ _DEFAULTS = {
     # 加载/分页
     "row_limit": config.DEFAULT_ROW_LIMIT,
     "page_size": config.DEFAULT_PAGE_SIZE,
-    # SQL 片段 DIY 存储（默认 10 个槽位，数量可增减）
-    "sql_snippets": [{"name": "", "sql": ""} for _ in range(10)],
-    "sql_snippet_slots": 10,
+    # SQL 片段 DIY 存储：只随 .cioproj 项目文件走，不再读写 settings
     # 图表：记住上次的类型/聚合/排序/TopN/XY（空字典=首次使用，走智能默认）
     "chart_prefs": {},
     # 数据展示页：上次停留的页面 + 画布布局（组件位置/尺寸/配置，纯 JSON）
@@ -110,6 +108,9 @@ class Settings:
             self._data["llm_backend"] = "openai"
         self._data.pop("dify_api_url", None)
         self._data.pop("dify_api_key", None)
+        # 5) SQL 片段已改为只随项目文件走，旧 settings 里的残留键清掉
+        self._data.pop("sql_snippets", None)
+        self._data.pop("sql_snippet_slots", None)
 
     def save(self):
         try:

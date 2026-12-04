@@ -251,7 +251,7 @@ class App(ctk.CTk):
         self._snippet_h = None
 
         self.snippets = SqlSnippetsPanel(
-            right, self.settings,
+            right,
             on_adopt=self._adopt_sql_only,
             on_status=self._set_status,
         )
@@ -406,6 +406,8 @@ class App(ctk.CTk):
         # 1. 快照
         sql_text = self.workspace.get_sql() if hasattr(self, "workspace") else config.DEFAULT_SQL
         chat_tab = self.chat.get_tab() if hasattr(self, "chat") else "chat"
+        # 片段存储不再落 settings，重建界面前从内存快照，否则切语言会清空
+        _snips = self.snippets.get_slots() if hasattr(self, "snippets") else []
         # 展示页的组件配置与位置都存内存，重建后原样还回去
         if getattr(self, "dashboard", None) is not None:
             try:
@@ -436,6 +438,13 @@ class App(ctk.CTk):
                 "src.loaded", name=self.source_name,
                 rows=f"{len(self.loaded_df):,}", cols=len(self.loaded_df.columns)))
             self._show_source_chip(i18n.t("titlebar.source", name=self.source_name))
+        # 片段改了只存内存（持久化只剩项目文件一条路），重建界面后必须还回去，
+        # 否则切一次语言就把用户存的东西清空了
+        if _snips:
+            try:
+                self.snippets.set_slots(_snips)
+            except Exception:
+                pass
         # 5. 恢复 SQL 与状态栏
         self.workspace.set_sql(sql_text)
         self._chat_tab = chat_tab
@@ -761,6 +770,7 @@ class App(ctk.CTk):
             semantic_path=self.semantic_path,
             semantic_name=self.semantic_name,
             page_name=self.page,
+            sql_snippets=self.snippets.get_slots(),
         )
 
         def work():
@@ -865,6 +875,12 @@ class App(ctk.CTk):
             i18n.t("src.loaded", name=self.source_name,
                    rows=f"{len(self.loaded_df):,}", cols=len(self.loaded_df.columns)))
         self._show_source_chip(i18n.t("titlebar.source", name=self.source_name))
+
+        # SQL 片段 DIY 存储：只认项目文件。meta 没有该字段（旧版项目）= 清空槽位
+        try:
+            self.snippets.set_slots(meta.get("sql_snippets") or [])
+        except Exception:
+            pass
 
         # 展示页：先换布局再喂数据，否则图表会拿旧数据先画一遍
         self._dashboard_layout = layout

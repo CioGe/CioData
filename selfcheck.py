@@ -1571,6 +1571,23 @@ def main():
     _sn_src = open(os.path.join(_PROJECT, "ui", "sql_snippets.py"),
                    encoding="utf-8").read()
     check("片段面板标题走同一套图标", 'icon_image("snippets")' in _sn_src)
+    check("片段面板不再读写 settings（只随项目文件走）",
+          "_settings" not in _sn_src and "sql_snippets\"," not in _sn_src
+          and "settings.save" not in _sn_src)
+    _app_src = open(os.path.join(_PROJECT, "ui", "app.py"),
+                    encoding="utf-8").read()
+    check("加载项目时从 meta 还原片段（_apply_project 里执行）",
+          'set_slots(meta.get("sql_snippets") or [])' in _app_src)
+    check("切语言重建界面后片段不丢（_rebuild_ui 先把槽位快照出来）",
+          "_snips = self.snippets.get_slots()" in _app_src
+          and "self.snippets.set_slots(_snips)" in _app_src)
+    _set_src = open(os.path.join(_PROJECT, "settings.py"),
+                    encoding="utf-8").read()
+    check("settings 默认值里没有片段键",
+          '"sql_snippets"' not in _set_src.split("_DEFAULTS")[1].split("}")[0])
+    check("旧 settings 里的片段残留键会被清掉（迁移不报错、不占体积）",
+          'self._data.pop("sql_snippets", None)' in _set_src
+          and 'self._data.pop("sql_snippet_slots", None)' in _set_src)
     _sb_src = open(os.path.join(_PROJECT, "ui", "sidebar.py"),
                    encoding="utf-8").read()
     check("侧栏三张卡片都挂上了图标",
@@ -1882,7 +1899,8 @@ def main():
             result_sql="SELECT 城市, 销售额 FROM df WHERE 销售额 > 500",
             visible_columns=["城市", "销售额"], page=3, page_size=50,
             layout=_lay, language="zh", theme="dark",
-            semantic_name="demo", page_name="dashboard")
+            semantic_name="demo", page_name="dashboard",
+            sql_snippets=[{"name": "月销", "sql": "SELECT 城市 FROM df"}])
         _pp = os.path.join(_pdir, "demo.cioproj")
         check("能保存项目文件", _pj.save(_pp, _ctx) is True and os.path.getsize(_pp) > 0)
         check("项目是标准 zip（能解压查看）", _zf.is_zipfile(_pp))
@@ -1917,6 +1935,14 @@ def main():
         check("数据源引用也存了（重启能接上）",
               (_m2["source"] or {}).get("path") == "/nowhere/x.xlsx")
         check("记住停在哪个页面", _m2["page_name"] == "dashboard")
+        check("SQL 片段存储跟着项目走",
+              _m2.get("sql_snippets") == [{"name": "月销", "sql": "SELECT 城市 FROM df"}],
+              _m2.get("sql_snippets"))
+        check("片段清洗丢弃坏数据（非 dict / 超长 / 非 list）",
+              _pj._snippets([{"name": "a", "sql": "x"}, "bad", 3]) ==
+              [{"name": "a", "sql": "x"}]
+              and _pj._snippets(None) is None
+              and _pj._snippets("nope") is None)
         check("一行摘要可读", "3 行" in _pj.describe(_m2), _pj.describe(_m2))
         check("默认文件名带扩展名",
               _pj.suggest_name("销售数据.xlsx", "") == "销售数据.cioproj",

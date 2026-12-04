@@ -111,10 +111,25 @@ def _int(value, default, low, high):
     return value if low <= value <= high else default
 
 
+def _snippets(slots, max_slots=50):
+    """清洗 SQL 片段槽位：只留 dict，限制数量与字段长度，坏数据直接丢弃。"""
+    if not isinstance(slots, list):
+        return None
+    out = []
+    for item in slots[:max_slots]:
+        if not isinstance(item, dict):
+            continue
+        out.append({
+            "name": _str(item.get("name"), 500),
+            "sql": _str(item.get("sql"), MAX_SQL_LEN),
+        })
+    return out
+
+
 def collect(df, source=None, source_name="", sql="", result_sql="",
             visible_columns=None, page=1, page_size=None, layout=None,
             language="zh", theme="light", semantic_path="", semantic_name="",
-            page_name="data"):
+            page_name="data", sql_snippets=None):
     """把界面上的状态收成一个 ctx（主线程做，只复制引用不复制大数据）。
 
     df 就是已加载的原始数据（loaded_df），不是筛选后的视图 ——
@@ -140,6 +155,8 @@ def collect(df, source=None, source_name="", sql="", result_sql="",
             "semantic_path": _str(semantic_path, 2000),
             "semantic_name": _str(semantic_name, 500),
             "page_name": page_name if page_name in ("data", "dashboard") else "data",
+            # SQL 片段 DIY 存储：跟着项目走，而不是只留在本机 settings.json
+            "sql_snippets": _snippets(sql_snippets),
             "rows": int(len(df)) if df is not None else 0,
             "columns": cols[:MAX_COLS],
             "dtypes": dtypes_of(df)[:MAX_COLS] if df is not None else [],

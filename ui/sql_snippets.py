@@ -2,7 +2,8 @@
 """
 右侧上半区：SQL 语句 DIY 存储（槽位数量可增减，默认 10）。
 每个 slot 从左到右：名称（仅显示，超长省略）→ 编辑（弹窗编辑名称 + SQL）→ 采用（把 SQL 送入 SQL 编辑器）。
-数据持久化在 settings["sql_snippets"]：[{"name": str, "sql": str}, ...]；槽位数量存 settings["sql_snippet_slots"]。
+片段**只随项目文件（.cioproj）走**：编辑结果仅存内存，项目另存为时打包进 meta，
+加载项目时整体还原；不读写 settings.json。
 """
 
 import os
@@ -20,17 +21,16 @@ MAX_NAME_DISPLAY = 22   # 名称显示最大字符数，超出以 … 省略（�
 
 
 class SqlSnippetsPanel(ctk.CTkFrame):
-    def __init__(self, master, settings, on_adopt=None, on_status=None, **kw):
+    def __init__(self, master, on_adopt=None, on_status=None, **kw):
         super().__init__(
             master, fg_color=T.SURFACE, border_width=1,
             border_color=T.BORDER, corner_radius=T.RADIUS, **kw,
         )
         self._fonts = FontsHolder.get()
-        self._settings = settings
         self._on_adopt = on_adopt
         self._on_status = on_status
         self._len = DEFAULT_SLOTS
-        self._slots = self._load_slots()
+        self._slots = [{"name": "", "sql": ""} for _ in range(DEFAULT_SLOTS)]
 
         # ---------- 头部 ----------
         header = ctk.CTkFrame(self, fg_color="transparent")
@@ -74,37 +74,6 @@ class SqlSnippetsPanel(ctk.CTkFrame):
         self._rows = []
         self._build_rows()
 
-    # ==================== 数据 ====================
-    def _load_slots(self):
-        """从 settings 读取槽位数据与数量。
-
-        - 已存数据不截断：减少槽位只是“隐藏”，不丢数据，加回后原文还在。
-        - 数量 clamp 到 [MIN_SLOTS, MAX_SLOTS]，默认 DEFAULT_SLOTS。
-        """
-        raw = self._settings.get("sql_snippets")
-        slots = []
-        if isinstance(raw, list):
-            for item in raw[:MAX_SLOTS]:
-                if isinstance(item, dict):
-                    slots.append({
-                        "name": str(item.get("name", "")),
-                        "sql": str(item.get("sql", "")),
-                    })
-        try:
-            n = int(self._settings.get("sql_snippet_slots", DEFAULT_SLOTS))
-        except (TypeError, ValueError):
-            n = DEFAULT_SLOTS
-        n = max(MIN_SLOTS, min(MAX_SLOTS, n))
-        self._len = n
-        while len(slots) < n:
-            slots.append({"name": "", "sql": ""})
-        return slots
-
-    def _save_slots(self):
-        self._settings.set("sql_snippets", self._slots)
-        self._settings.set("sql_snippet_slots", self._len)
-        self._settings.save()
-
     # ==================== 视图 ====================
     def _display_name(self, name, idx):
         """名称显示文本：空 → '槽位 N'；超长 → 截断加省略号（仅显示，不改真实数据）。"""
@@ -142,8 +111,8 @@ class SqlSnippetsPanel(ctk.CTkFrame):
         # 先让右侧两个按钮占位（pack side=right 先入先占），名称再填剩余空间，
         # 这样名称再长也只会被裁剪，绝不会把按钮挤出可视区。
         adopt_btn = SubtleButton(row, text=i18n.t("snippets.adopt"),
-                                command=lambda i=idx: self._adopt(i),
-                                width=52, height=26)
+                                 command=lambda i=idx: self._adopt(i),
+                                 width=52, height=26)
         adopt_btn.pack(side="right")                       # 最右
         SubtleButton(row, text=i18n.t("snippets.edit"),
                      command=lambda i=idx: self._open_editor(i),
@@ -152,7 +121,7 @@ class SqlSnippetsPanel(ctk.CTkFrame):
         name = slot.get("name", "").strip()
         name_color = T.TEXT if name else T.TEXT_3
         name_lbl = ctk.CTkLabel(row, text=self._display_name(name, idx),
-                               font=self._fonts.body, text_color=name_color, anchor="w")
+                                font=self._fonts.body, text_color=name_color, anchor="w")
         name_lbl.pack(side="left", fill="x", expand=True, padx=(4, 8))
 
         if not slot.get("sql", "").strip():
@@ -170,6 +139,30 @@ class SqlSnippetsPanel(ctk.CTkFrame):
         r["adopt_btn"].configure(
             state="normal" if slot.get("sql", "").strip() else "disabled")
 
+    # ==================== 项目文件交换（唯一持久化通道） ====================
+    def get_slots(self):
+        """导出槽位数据（含被“减槽位”隐藏的尾部数据），供项目文件打包。"""
+        return [{"name": s.get("name", ""), "sql": s.get("sql", "")}
+                for s in self._slots]
+
+    def set_slots(self, slots):
+        """从项目文件还原槽位（整体替换，仅存内存）。"""
+        clean = []
+        if isinstance(slots, list):
+            for item in slots[:MAX_SLOTS]:
+                if isinstance(item, dict):
+                    clean.append({
+                        "name": str(item.get("name", "")),
+                        "sql": str(item.get("sql", "")),
+                    })
+        n = len(clean) if clean else DEFAULT_SLOTS
+        n = max(MIN_SLOTS, min(MAX_SLOTS, n))
+        while len(clean) < n:
+            clean.append({"name": "", "sql": ""})
+        self._slots = clean
+        self._len = n
+        self._rebuild_rows()
+
     # ==================== 槽位增减 ====================
     def _inc_slots(self):
         if self._len >= MAX_SLOTS:
@@ -178,14 +171,12 @@ class SqlSnippetsPanel(ctk.CTkFrame):
         while len(self._slots) < self._len:
             self._slots.append({"name": "", "sql": ""})
         self._rebuild_rows()
-        self._save_slots()
 
     def _dec_slots(self):
         if self._len <= MIN_SLOTS:
             return
         self._len -= 1          # 仅隐藏最后一项，数据保留在 self._slots 中
         self._rebuild_rows()
-        self._save_slots()
 
     # ==================== 行为 ====================
     def _adopt(self, idx):
@@ -232,14 +223,12 @@ class SqlSnippetsPanel(ctk.CTkFrame):
                 "name": name_entry.get().strip(),
                 "sql": sql_box.get("1.0", "end-1c"),
             }
-            self._save_slots()
             self._refresh_row(idx)
             win.destroy()
             self._toast(i18n.t("snippets.toast_saved"))
 
         def _clear():
             self._slots[idx] = {"name": "", "sql": ""}
-            self._save_slots()
             self._refresh_row(idx)
             win.destroy()
 
