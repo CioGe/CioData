@@ -40,7 +40,7 @@ git clone <your-fork-or-this-repo>
 cd CioData
 python launcher.py             # auto-creates .venv, installs deps (mirror fallback), then runs
 # or: double-click run.bat (Windows)
-python selfcheck.py            # core self-checks (507 items)
+python selfcheck.py            # core self-checks (514 items)
 ```
 
 `launcher.py` uses your **system Python** (3.9–3.12 recommended; 3.12 best for `customtkinter`), creates a local `.venv`, installs `requirements.txt` with mirror fallback, and starts the app.
@@ -89,7 +89,7 @@ The top-right panel offers **10 snippet slots** by default to stash frequently-u
 - **Edit**: popup to set name + SQL, saved on "Save"
 - **Adopt**: one click drops the stored SQL into the editor for you to run (empty slots disabled)
 
-Persisted in `settings.json` → `sql_snippets` / `sql_snippet_slots`; survives restarts.
+Stored **only in the project file** (`.cioproj` meta), no longer in `settings.json`: *Save Project As…* packs the slots, *Open Project…* restores them, so they travel with the project. The trade-off is that **slots are gone if you close the app without ever saving a project** — save once if you want them to last.
 
 ### New: Dashboard Page (v3.5, enhanced in v3.6)
 
@@ -265,7 +265,7 @@ CioData/
 │   ├── sql_editor.py    # line-numbered highlighted editor
 │   ├── data_table.py    # paginated sortable table
 │   └── ...
-├── selfcheck.py         # core self-checks (507 items)
+├── selfcheck.py         # core self-checks (514 items)
 ├── generate_sample.py   # Chinese sample-data generator
 ├── generate_sample_en.py# English sample-data generator
 ├── assets/              # logo, sidebar icons (icons/) + README screenshots

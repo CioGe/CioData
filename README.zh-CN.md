@@ -40,7 +40,7 @@ git clone <your-fork-or-this-repo>
 cd CioData
 python launcher.py             # 自动创建 .venv、装依赖（多镜像回退）后启动
 # 或直接双击 run.bat（Windows）
-python selfcheck.py            # 核心逻辑自检（507 项）
+python selfcheck.py            # 核心逻辑自检（514 项）
 ```
 
 `launcher.py` 使用**本机 Python**（推荐 3.12；3.9–3.12 均可，`customtkinter` 在 3.12 上最稳），自动创建本地 `.venv`、按 `requirements.txt` 安装依赖（清华/阿里/官方镜像自动回退），然后启动应用。
@@ -89,7 +89,7 @@ python selfcheck.py            # 核心逻辑自检（507 项）
 - **编辑**：弹窗自定义名称 + SQL 语句，点「保存」入库
 - **采用**：一键把存储的 SQL 送入 SQL 编辑器，供你随后手动执行（空槽自动禁用）
 
-数据持久化在 `settings.json` 的 `sql_snippets` / `sql_snippet_slots`，关掉软件再开仍在。
+数据**只存在项目文件里**（`.cioproj` 的 meta），不再写 `settings.json`：「项目另存为…」时整体打包，「加载项目…」时整体还原，换机器也能带走。代价是**没另存过项目就关窗口，片段不会留到下次** —— 想长期留着，记得存一次项目。
 
 ### 新增：数据展示页（v3.5，v3.6 增强）
 
@@ -266,7 +266,7 @@ CioData/
 │   ├── sql_editor.py    # 行号 + 高亮编辑器
 │   ├── data_table.py    # 分页排序表格
 │   └── ...
-├── selfcheck.py         # 自检（507 项）
+├── selfcheck.py         # 自检（514 项）
 ├── generate_sample.py   # 中文示例数据生成
 ├── generate_sample_en.py# 英文示例数据生成
 ├── assets/              # 图标、侧栏小图标（icons/）与 README 截图

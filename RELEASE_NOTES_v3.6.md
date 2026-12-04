@@ -80,10 +80,18 @@ A **Project** card at the top of the sidebar:
 - **Open Project…** — restores all of it in one go.
 
 A project is a plain zip (rename to `.zip` and unzip): `meta.json` (source, SQL, ticked
-columns, paging, column names + type table, preferences), `layout.json` (canvas layout and
-every tile spec) and `data.csv` (a snapshot of the data). Because **the data travels inside
+columns, paging, column names + type table, preferences, SQL snippet slots), `layout.json`
+(canvas layout and every tile spec) and `data.csv` (a snapshot of the data). Because **the
+data travels inside
 the file**, a project still opens on another machine or after the original spreadsheet was
 deleted.
+
+- **SQL snippet slots now travel with the project.** The right-rail slot list (name + SQL)
+  moved out of `settings.json` and into `meta.json`, so snippets follow the project to another
+  machine or to a colleague. Two consequences worth knowing: leftover `sql_snippets` /
+  `sql_snippet_slots` keys in an old `settings.json` are dropped on the next save, and slots
+  are **not** kept if you close the app without ever saving a project. Loading an older
+  project that lacks the field simply resets the panel to ten empty slots.
 
 - The result table is **not** stored — it is recomputed by replaying the last SQL against
   the restored data, so the view can never disagree with the data.
@@ -246,7 +254,7 @@ fallback). Databricks is built in for the portable build; source users run
 
 ## Verification
 
-- **507 self-checks pass** without opening a window (pure logic: pivot/aggregation, chart
+- **514 self-checks pass** without opening a window (pure logic: pivot/aggregation, chart
   series, default palettes, value labels, dashboard layout, per-kind minimum tile size,
   sidebar icon assets, transparent-text plumbing, fact-sheet auditing, semantic
   compilation, project archive, session normalisation).
