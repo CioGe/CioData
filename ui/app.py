@@ -27,6 +27,9 @@ import i18n
 import session
 import project
 import semantic_layer
+import calc_columns
+from .column_dialogs import RenameColumnDialog, CalcColumnDialog
+from .help_window import show_help
 from settings import Settings
 from data_loader import load_excel, load_csv, load_from_databricks, list_excel_sheets
 from sql_engine import (execute_sql, get_schema_hint,
@@ -242,6 +245,9 @@ class App(ctk.CTk):
             "on_export": self._export_csv,
             "on_reset_sql": self._reset_view,
             "on_page_size": self._on_page_size,
+            "on_column_action": self._on_column_action,
+            "on_columns_reordered": self._on_columns_reordered,
+            "on_help": self._show_data_help,
         })
         self.workspace.grid(row=0, column=1, sticky="nsew")
 
@@ -334,13 +340,11 @@ class App(ctk.CTk):
         except Exception:
             return self.result_df
 
-    def _notify_dashboard(self, df=None):
-        if getattr(self, "dashboard", None) is None:
-            return
-        try:
-            self.dashboard.set_data(df if df is not None else self._current_view())
-        except Exception:
-            pass
+    def _letters(self):
+        """当前结果集的列字母代号（按完整列序生成，隐藏列也占号）。"""
+        if self.result_df is None:
+            return {}
+        return calc_columns.letters_for_columns(self.result_df.columns)
 
     def _mark_dirty(self):
         """SQL 片段或展示页被改过（插入/删除/拖动/改配置/编辑槽位）。
@@ -349,6 +353,14 @@ class App(ctk.CTk):
         「改回原样算不算脏」判断：宁可多提示一次，也别让人以为存过了。
         """
         self._dirty = True
+
+    def _notify_dashboard(self, df=None):
+        if getattr(self, "dashboard", None) is None:
+            return
+        try:
+            self.dashboard.set_data(df if df is not None else self._current_view())
+        except Exception:
+            pass
 
     def _on_dashboard_change(self, layout):
         self._dashboard_layout = layout
@@ -447,7 +459,8 @@ class App(ctk.CTk):
             checked = self._last_checked or list(self.result_df.columns)
             self.sidebar.set_columns(list(self.result_df.columns), checked=checked)
             self.workspace.set_data(apply_column_visibility(self.result_df, checked),
-                                    page_size=self.settings.get("page_size", config.DEFAULT_PAGE_SIZE))
+                                    page_size=self.settings.get("page_size", config.DEFAULT_PAGE_SIZE),
+                                    letters=self._letters())
             self.sidebar.set_source_status(i18n.t(
                 "src.loaded", name=self.source_name,
                 rows=f"{len(self.loaded_df):,}", cols=len(self.loaded_df.columns)))
@@ -606,7 +619,8 @@ class App(ctk.CTk):
                                               rows=f"{len(df):,}", cols=len(df.columns)))
         self._show_source_chip(i18n.t("titlebar.source", name=source_name))
         self.workspace.set_data(apply_column_visibility(self.result_df, self.sidebar.get_visible_columns()),
-                                page_size=self.settings.get("page_size", config.DEFAULT_PAGE_SIZE))
+                                page_size=self.settings.get("page_size", config.DEFAULT_PAGE_SIZE),
+                                letters=self._letters())
         self.workspace.set_sql(config.DEFAULT_SQL)
         self.workspace.show_msg(i18n.t("msg.loaded_ok", rows=f"{len(df):,}", cols=len(df.columns)), "ok")
         self._set_status(i18n.t("status.loaded", name=source_name,
@@ -639,7 +653,8 @@ class App(ctk.CTk):
             self.sidebar.set_columns(list(result.columns), checked=checked)
             view = apply_column_visibility(result, checked)
             self.workspace.set_data(view,
-                                    page_size=self.settings.get("page_size", config.DEFAULT_PAGE_SIZE))
+                                    page_size=self.settings.get("page_size", config.DEFAULT_PAGE_SIZE),
+                                    letters=self._letters())
             self._notify_dashboard(view)
             self.workspace.show_msg(i18n.t("msg.sql_ok", rows=f"{len(result):,}",
                                            cols=len(result.columns)), "ok")
@@ -668,7 +683,8 @@ class App(ctk.CTk):
         self.sidebar.set_columns(list(self.loaded_df.columns))
         view = apply_column_visibility(self.result_df, self.sidebar.get_visible_columns())
         self.workspace.set_data(view,
-                                page_size=self.settings.get("page_size", config.DEFAULT_PAGE_SIZE))
+                                page_size=self.settings.get("page_size", config.DEFAULT_PAGE_SIZE),
+                                letters=self._letters())
         self._notify_dashboard(view)
         self._set_status(i18n.t("status.view_reset"))
 
@@ -678,13 +694,144 @@ class App(ctk.CTk):
         self._last_checked = cols
         view = apply_column_visibility(self.result_df, cols)
         self.workspace.set_data(view,
-                                page_size=self.settings.get("page_size", config.DEFAULT_PAGE_SIZE),
-                                keep_page=True)
+                               page_size=self.settings.get("page_size", config.DEFAULT_PAGE_SIZE),
+                               keep_page=True, letters=self._letters())
         self._notify_dashboard(view)
 
     def _on_page_size(self, n):
         self.settings.set("page_size", n)
         self.settings.save()
+
+    # ==================== 列操作（右键菜单 / 拖动换序 / 计算列） ====================
+    def _on_column_action(self, col, action):
+        if self.result_df is None:
+            return
+        if action == "rename":
+            self._rename_column(col)
+        elif action == "hide":
+            self._hide_column(col)
+        elif action == "calc":
+            self._add_calc_column(col)
+
+    def _rename_column(self, col):
+        """重命名列：只改 result_df 的列名，代号按位置保持不变，公式不碎。"""
+        letters = self._letters()
+        dlg = RenameColumnDialog(self, col, letters.get(col, ""),
+                                 list(self.result_df.columns))
+        new = dlg.show()
+        if not new or new == col:
+            return
+        try:
+            self.result_df = self.result_df.rename(columns={col: new})
+        except Exception as e:
+            self._set_status(i18n.t("status.col_action_failed", err=e))
+            return
+        # 勾选状态跟着换名；set_columns 会连带刷新表格与展示页
+        checked = [new if c == col else c
+                   for c in self.sidebar.get_visible_columns()]
+        self.sidebar.set_columns(list(self.result_df.columns), checked=checked)
+        self._set_status(i18n.t("status.col_renamed", old=col, new=new))
+
+    def _hide_column(self, col):
+        vis = self.sidebar.get_visible_columns()
+        if len(vis) <= 1:
+            self._set_status(i18n.t("dt.hide_last"))
+            return
+        self.sidebar.set_columns(list(self.result_df.columns),
+                                 checked=[c for c in vis if c != col])
+        self._set_status(i18n.t("status.col_hidden", name=col))
+
+    def _add_calc_column(self, col):
+        """新增计算列：字母代号公式 → SQL 物化 → 追加进当前结果集。"""
+        if self.result_df is None:
+            return
+        letters = self._letters()
+        dlg = CalcColumnDialog(self, letters, list(self.result_df.columns),
+                               preview_fn=self._calc_preview)
+        res = dlg.show()
+        if not res:
+            return
+        name, formula = res
+        sql, err = calc_columns.build_add_column_sql(
+            formula, letters, name, list(self.result_df.columns))
+        if err:
+            self.workspace.show_msg(err, "error")
+            return
+
+        def work():
+            result, err = execute_sql(self.result_df, sql)
+            if err:
+                raise TaskFailed(err)
+            return result
+
+        def on_start():
+            self._set_task(i18n.t("task.sql"))
+
+        def on_success(result):
+            self.result_df = result
+            # 新列自动勾选；set_columns 触发 _on_columns_changed 已刷新表格+展示页
+            checked = list(self.sidebar.get_visible_columns()) + [name]
+            self.sidebar.set_columns(list(result.columns), checked=checked)
+            self.workspace.show_msg(
+                i18n.t("status.col_added", name=name), "ok")
+            self._set_status(i18n.t("status.col_added", name=name))
+
+        def on_error(err):
+            self.workspace.show_msg(err, "error")
+            self._set_status(i18n.t("status.col_action_failed", err=err))
+
+        self.tasks.run(i18n.t("task.sql"), work, on_success=on_success,
+                       on_error=on_error, on_start=on_start,
+                       on_finish=lambda: self._set_task(""))
+
+    def _calc_preview(self, formula):
+        """计算列预览：取前 2000 行试算（聚合值与全量可能略有出入，仅示意）。"""
+        letters = self._letters()
+        sql, err = calc_columns.build_add_column_sql(
+            formula, letters, "__ciodata_preview__",
+            list(self.result_df.columns) + ["__ciodata_preview__"])
+        if err:
+            return None, err
+        sample = self.result_df.head(2000)
+        res, err = execute_sql(sample, sql)
+        if err:
+            return None, err
+        try:
+            vals = res["__ciodata_preview__"].head(8).tolist()
+        except Exception as e:
+            return None, str(e)
+
+        def _fmt(v):
+            if v is None or v != v:
+                return "∅"
+            if isinstance(v, float) and v == int(v) and abs(v) < 1e15:
+                return str(int(v))
+            return str(v)
+
+        return ", ".join(_fmt(v) for v in vals), ""
+
+    def _on_columns_reordered(self, drag_col, target_col, before):
+        """拖动换列序：改 result_df 列序；代号按新列序重新生成（代号=位置锚点）。"""
+        if self.result_df is None:
+            return
+        cols = [str(c) for c in self.result_df.columns]
+        if drag_col not in cols or target_col not in cols or drag_col == target_col:
+            return
+        cols.remove(drag_col)
+        idx = cols.index(target_col) + (0 if before else 1)
+        cols.insert(idx, drag_col)
+        try:
+            self.result_df = self.result_df[cols].copy()
+        except Exception as e:
+            self._set_status(i18n.t("status.col_action_failed", err=e))
+            return
+        checked = [c for c in self.sidebar.get_visible_columns() if c in cols]
+        # set_columns → _on_columns_changed：表格（含新代号）、展示页一起刷新
+        self.sidebar.set_columns(cols, checked=checked)
+        self._set_status(i18n.t("status.col_reordered"))
+
+    def _show_data_help(self):
+        show_help(self)
 
     # ==================== 导出 ====================
     def _export_csv(self, df):
@@ -892,7 +1039,7 @@ class App(ctk.CTk):
         ps = int(meta.get("page_size") or self.settings.get(
             "page_size", config.DEFAULT_PAGE_SIZE))
         view = apply_column_visibility(self.result_df, self.sidebar.get_visible_columns())
-        self.workspace.set_data(view, page_size=ps)
+        self.workspace.set_data(view, page_size=ps, letters=self._letters())
         self.workspace.set_sql(meta.get("sql") or config.DEFAULT_SQL)
         self.sidebar.set_source_status(
             i18n.t("src.loaded", name=self.source_name,
@@ -1122,6 +1269,16 @@ class App(ctk.CTk):
             self.chat.add_error(str(e))
             return
         history_snapshot = list(self.chat_history[:-1])
+        # 意图识别链路不带历史里的 SQL 文本：历史里混着「已生成SQL: SELECT ...」
+        # 会诱导模型跟着输出 SQL 而不是 JSON。兜底链路（nl2sql）仍用原始历史，
+        # 那里看到上一条 SQL 反而有助于补全上下文。
+        intent_history = [
+            dict(m, content="（上一轮已生成 SQL 查询）")
+            if m.get("role") == "assistant"
+            and str(m.get("content", "")).startswith("已生成SQL")
+            else m
+            for m in history_snapshot
+        ]
         sem = self.semantic                    # 只读快照，工作线程不碰 Tk
         is_en = i18n.current() == "en"
         try:
@@ -1187,10 +1344,23 @@ class App(ctk.CTk):
                     t0 = time.perf_counter()
                     add(i18n.t("log.step.1"), "ok", t0, opts, sys_prompt)
 
+                    # 有历史时给问题加「只看本轮」强调：小模型（6.7B 级）容易被
+                    # 上一轮措辞锚定——上轮问「成功」、本轮问「失败」时照抄上轮
+                    # metric。历史为空时不加，避免污染首轮提问。
+                    ask_text = (text if not intent_history else
+                                "【当前问题】" + text +
+                                "\n（metric 只能根据本问题选择，与历史对话无关）")
                     for attempt in (1, 2):
                         t0 = time.perf_counter()
                         try:
-                            raw = llm.ask_json(text, sys_prompt, history_snapshot)
+                            raw = llm.ask_json(ask_text, sys_prompt, intent_history)
+                            if raw.startswith("❌"):
+                                # API / 网络 / 鉴权这类硬失败：没有内容可校验，
+                                # 直接如实上报。兜底走同一个后端只会得到同一个
+                                # 错误，不必浪费重试、也不必再打一次兜底。
+                                add(i18n.t("log.step.2") + " #%d" % attempt,
+                                    "fail", t0, text, raw)
+                                return ("error", raw, "", "", run)
                             add(i18n.t("log.step.2") + " #%d" % attempt,
                                 "ok", t0, text, raw)
                         except Exception as e:
@@ -1201,6 +1371,15 @@ class App(ctk.CTk):
 
                         t0 = time.perf_counter()
                         ok, result = sem.validate(raw)
+                        if ok:
+                            # 确定性护栏（模型无关）：问题措辞指向别的指标、却没提
+                            # 所选指标——典型是被历史锚定，问了「失败」却选了
+                            # 「成功」类 metric。转成校验失败，走既有重试/兜底。
+                            mismatch = sem.metric_match_error(
+                                text, str(result.get("metric", "")))
+                            if mismatch:
+                                ok = False
+                                result = mismatch
                         add(i18n.t("log.step.3") + " #%d" % attempt,
                             "ok" if ok else "fail", t0, raw,
                             json.dumps(result, ensure_ascii=False, indent=2) if ok
@@ -1209,6 +1388,11 @@ class App(ctk.CTk):
                             parsed = result
                             break
                         fail_reason = str(result)
+                        if str(result).startswith(semantic_layer.OUT_OF_LIST):
+                            # 硬信号：用户问的值确实不在白名单里。此时重试，
+                            # 模型很可能"改填一个白名单里的相近值"让校验通过，
+                            # 恰好违反「绝不近似放行」的原则——直接走兜底。
+                            break
                         if attempt == 1:
                             sys_prompt = (sys_prompt +
                                           "\n\n[上次输出不合法，请修正]\n" + str(result))
@@ -1217,7 +1401,13 @@ class App(ctk.CTk):
                         intent_json = json.dumps(parsed, ensure_ascii=False, indent=2)
                         t0 = time.perf_counter()
                         try:
-                            sql = sem.compile(parsed)
+                            # expression 派生指标在编译期对照真实列名兜底校验
+                            # （YAML 没写 meta.columns 时，以当前数据为准）
+                            known = None
+                            if str(sem.meta.get("table", "df")) == "df" \
+                                    and self.result_df is not None:
+                                known = [str(c) for c in self.result_df.columns]
+                            sql = sem.compile(parsed, known_columns=known)
                             add(i18n.t("log.step.4"), "ok", t0, intent_json, sql)
                         except Exception as e:
                             add(i18n.t("log.step.4"), "fail", t0, intent_json, str(e))

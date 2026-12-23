@@ -157,7 +157,7 @@ def _block_free(occupied, c, r, gw, gh):
 # ============================================================
 def _as_float(v):
     try:
-        f = float(v)
+        f = float(v.iloc[0]) if hasattr(v, "iloc") else float(v)
     except Exception:
         return None
     if f != f or f in (float("inf"), float("-inf")):

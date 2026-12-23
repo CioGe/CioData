@@ -27,6 +27,13 @@ meta:
   table: df
   # 时间列名，供 time_presets 的 SQL 片段引用（可选）
   time_column: event_time
+  # 【可选】数据源的全部列名。写了会在加载期校验 expression 里引用的列
+  # 是否真实存在（不写则推迟到运行时，以实际数据为准）。
+  # columns:
+  #   - event_time
+  #   - status
+  #   - sale_price
+  #   - unit_cost
 
 # -----------------------------------------------------------------------------
 # metrics：可问的「指标」。LLM 只能看到 name / synonyms / description，
@@ -50,6 +57,25 @@ metrics:
     aggregation: count
     # 非 count 类聚合必须填目标列；count 可留空
     value_column: ""
+
+  # 【可选】派生指标：不直接聚合某一列，而是先按行算表达式再聚合。
+  # expression 与 value_column 互斥（只能填一个）。
+  # 规则：
+  #   - 算术表达式：+ - * / % 和括号；函数白名单：ROUND / ABS / COALESCE /
+  #     IFNULL / NULLIF / CAST / LENGTH / UPPER / LOWER / SUBSTR / REPLACE /
+  #     TRIM / LTRIM / RTRIM / MIN / MAX（比较符、分号等一律不允许）
+  #   - 引用的列名必须真实存在（写了 meta.columns 时加载即校验）
+  #   - 表达式里不允许聚合函数（SUM/AVG/COUNT…），聚合方式由 aggregation 声明，
+  #     避免「先聚合再聚合」的双重聚合
+  #   - 编译结果形如 SUM((sale_price - unit_cost))，方言安全（不含方言特定函数）
+  gross_margin:
+    name: 总毛利
+    synonyms:
+      - 毛利总额
+    description: 销售额减去成本的总额
+    condition: status = 'ACTIVE'
+    aggregation: sum
+    expression: sale_price - unit_cost
 
 # -----------------------------------------------------------------------------
 # dimensions：可筛选 / 可分组的「维度」。LLM 只能看到 name / synonyms / enum_values，

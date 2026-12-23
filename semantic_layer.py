@@ -6,7 +6,7 @@
   1. LLM 永远看不到 condition / column / sql 片段，只看到「名字 + 同义词 + 说明 + 可选值」；
      它输出的是意图 JSON，不是 SQL。
   2. 所有真实列名、业务过滤条件、时间片段都来自 YAML，由本模块拼装，不经过模型自由发挥。
-  3. 三道防注入闸：枚举白名单 → 值转义 → validate_readonly_query 只读兜底。
+  3. 四道防注入闸：加载期片段检查 → 枚举白名单 → 值转义 → validate_readonly_query 只读兜底。
   4. __OUT_OF_LIST__ 是「用户问的值超出白名单」的硬信号：出现即校验失败 → 兜底，
      绝不替换成清单里的近似值后放行（防静默错配）。
 
@@ -21,7 +21,8 @@ from typing import Tuple
 import yaml
 
 import config
-from sql_engine import validate_readonly_query
+import calc_columns
+from sql_engine import validate_readonly_query, check_fragment_readonly
 
 SCHEMA_VERSION = 1
 REQUIRED_SECTIONS = ("meta", "metrics", "dimensions", "time_presets")
@@ -118,6 +119,17 @@ def load_file(path: str) -> "SemanticLayer":
     for key in ("name", "table"):
         if not str(meta.get(key, "")).strip():
             raise SemanticError(f"meta.{key} 不能为空")
+    # meta.columns（可选）：声明数据源的全部列名，用于校验 expression 里
+    # 引用的列是否真实存在。没声明则推迟到编译期（调用方传入真实列）再校验。
+    meta_columns = []
+    _mc = meta.get("columns")
+    if _mc is not None:
+        if not isinstance(_mc, list) or not _mc:
+            raise SemanticError("meta.columns 必须是非空列名列表（可省略）")
+        for c in _mc:
+            if not isinstance(c, str) or not c.strip():
+                raise SemanticError("meta.columns 里的每一项都必须是非空列名")
+            meta_columns.append(c.strip())
 
     metrics = raw.get("metrics")
     if not isinstance(metrics, dict) or not metrics:
@@ -129,11 +141,33 @@ def load_file(path: str) -> "SemanticLayer":
             raise SemanticError(f"metrics.{mid}.name 不能为空")
         if not str(m.get("condition", "")).strip():
             raise SemanticError(f"metrics.{mid}.condition 不能为空")
+        # 加载期即检查原始 SQL 片段：写关键字在这里发现，而不是查询时才炸
+        ok_frag, err_frag = check_fragment_readonly(m.get("condition", ""))
+        if not ok_frag:
+            raise SemanticError(
+                f"metrics.{mid}.condition 含不允许的关键字：{err_frag}")
         agg = m.get("aggregation")
         if agg is not None and str(agg).lower() not in ALLOWED_AGGS:
             raise SemanticError(f"metrics.{mid}.aggregation 不支持：{agg}")
-        if agg and str(agg).lower() != "count" and not str(m.get("value_column", "")).strip():
-            raise SemanticError(f"metrics.{mid} 选了 {agg}，必须填 value_column")
+        # expression（可选）：派生指标的行级表达式，如 "salePrice - unitCost"。
+        # 与 value_column 互斥；结构、函数白名单、标识符白名单全部加载期检查。
+        expr = str(m.get("expression", "") or "").strip()
+        if expr:
+            if str(m.get("value_column", "") or "").strip():
+                raise SemanticError(
+                    f"metrics.{mid} 的 expression 与 value_column 只能填一个")
+            ok_frag, err_frag = check_fragment_readonly(expr)
+            if not ok_frag:
+                raise SemanticError(
+                    f"metrics.{mid}.expression 含不允许的关键字：{err_frag}")
+            ident_ok = ((lambda t: t in set(meta_columns))
+                        if meta_columns else None)
+            serr = calc_columns.check_expression_structure(
+                expr, ident_ok=ident_ok, allow_aggregates=False)
+            if serr:
+                raise SemanticError(f"metrics.{mid}.expression：{serr}")
+        elif agg and str(agg).lower() != "count" and not str(m.get("value_column", "")).strip():
+            raise SemanticError(f"metrics.{mid} 选了 {agg}，必须填 value_column 或 expression")
 
     dimensions = raw.get("dimensions")
     if not isinstance(dimensions, dict):
@@ -153,6 +187,10 @@ def load_file(path: str) -> "SemanticLayer":
                 if not str(key).strip() or not isinstance(frag, str) or not frag.strip():
                     raise SemanticError(
                         f"dimensions.{did}.value_map 的每项都必须是 非空key: 非空SQL片段")
+                ok_frag, err_frag = check_fragment_readonly(frag)
+                if not ok_frag:
+                    raise SemanticError(
+                        f"dimensions.{did}.value_map[{key}] 含不允许的关键字：{err_frag}")
             # key 必须是枚举白名单里的逻辑组名，否则 LLM 永远不会填它，
             # 映射静默失效；与 YAML 编辑器前端的校验口径保持一致。
             enum = _as_str_list(d.get("enum_values"))
@@ -170,6 +208,10 @@ def load_file(path: str) -> "SemanticLayer":
             raise SemanticError(f"time_presets.{pid} 必须是映射")
         if "sql" not in p or not isinstance(p["sql"], str):
             raise SemanticError(f"time_presets.{pid}.sql 必须是字符串（空串=不限时间）")
+        ok_frag, err_frag = check_fragment_readonly(p.get("sql", ""))
+        if not ok_frag:
+            raise SemanticError(
+                f"time_presets.{pid}.sql 含不允许的关键字：{err_frag}")
 
     return SemanticLayer(path, meta, metrics, dimensions, presets)
 
@@ -234,7 +276,12 @@ class SemanticLayer:
         """返回 (是否合法, 规范化后的 intent 或 可读错误串)。"""
         raw = _extract_json(raw_text)
         if OUT_OF_LIST in raw_text or _contains_out_of_list(raw):
-            return False, "用户问的值超出 YAML 白名单，已标记 OUT_OF_LIST，请走兜底"
+            # 错误串以 OUT_OF_LIST 开头是给调用方的硬信号：用户问的值确实
+            # 不在白名单里。此时把错误回喂重试，模型很可能"改填一个白名单
+            # 里的相近值"让校验通过——恰好违反「绝不近似放行」的设计原则，
+            # 所以调用方（app.py）看到该前缀应立即走兜底，不再重试。
+            return False, (OUT_OF_LIST + "：用户问的值超出 YAML 白名单，"
+                           "已确认走兜底（不重试）")
 
         try:
             intent = json.loads(raw)
@@ -254,12 +301,19 @@ class SemanticLayer:
         if not isinstance(filters, list):
             return False, "filters 必须是数组"
 
+        seen_dims = set()
         for i, f in enumerate(filters):
             if not isinstance(f, dict):
                 return False, f"filters[{i}] 必须是对象"
             did = str(f.get("dimension", "")).strip()
             if did not in self.dimensions:
                 return False, f"filters[{i}].dimension={did} 不在可用维度中，合法值：{', '.join(self.dimensions)}"
+            if did in seen_dims:
+                # 同维度两条 = / IN 用 AND 连接几乎必出空结果（模型分两次填槽的
+                # 典型事故），排除类条件也可合并成一条 NOT IN，所以一律要求合并。
+                return False, (f"filters[{i}] 里维度 {did} 出现多次；"
+                               "同一维度请合并为一条（多个值用 IN / NOT IN）")
+            seen_dims.add(did)
             op = str(f.get("op", "")).strip().upper()
             if op not in ALLOWED_OPS:
                 return False, f"filters[{i}].op={op} 不支持，合法值：{', '.join(ALLOWED_OPS)}"
@@ -308,7 +362,13 @@ class SemanticLayer:
         return True, norm
 
     # ---------- Step 4：确定性编译（纯代码，无 LLM） ----------
-    def compile(self, intent: dict) -> str:
+    def compile(self, intent: dict, known_columns=None) -> str:
+        """把意图 JSON 编译成只读 SQL。
+
+        known_columns：当前数据的真实列名（可选）。提供时用于最终校验
+        expression 派生指标引用的列确实存在——加载期只能对着 YAML 里声明的
+        meta.columns 校验，两者不一致在这里以真实数据为准。
+        """
         if not isinstance(intent, dict):
             raise SemanticError("intent 必须是对象")
         mid = str(intent.get("metric", "")).strip()
@@ -320,20 +380,40 @@ class SemanticLayer:
         if agg not in ALLOWED_AGGS:
             raise SemanticError(f"不支持的聚合方式：{agg}")
         value_col = metric.get("value_column") or ""
+        expr = str(metric.get("expression", "") or "").strip()
+        if expr and known_columns is not None:
+            # 编译期兜底校验：加载期没有 meta.columns 时在这里补上
+            known = {str(c) for c in known_columns}
+            serr = calc_columns.check_expression_structure(
+                expr, ident_ok=lambda t: t in known, allow_aggregates=False)
+            if serr:
+                raise SemanticError(
+                    f"metrics.{mid}.expression 引用了当前数据不存在的列：{serr}")
 
-        if agg == "count":
+        if agg == "count" and not expr:
             select_expr = "COUNT(*)"
         elif agg == "count_distinct":
-            if not value_col:
-                raise SemanticError(f"metric {mid} 用 count_distinct 但缺 value_column")
-            select_expr = f"COUNT(DISTINCT {_ident(value_col)})"
-        else:
-            if not value_col:
-                raise SemanticError(f"metric {mid} 用 {agg} 但缺 value_column")
+            src = _ident(value_col) if value_col else f"({expr})"
+            select_expr = f"COUNT(DISTINCT {src})"
+        elif value_col:
             select_expr = f"{agg.upper()}({_ident(value_col)})"
+        elif expr:
+            select_expr = f"{agg.upper()}(({expr}))"
+        else:
+            raise SemanticError(f"metric {mid} 用 {agg} 但缺 value_column / expression")
 
         table = str(self.meta.get("table", "df")).strip() or "df"
-        sql = f"SELECT {select_expr} AS {_ident(mid)} FROM {table}"
+
+        # group_by 的分组列必须进 SELECT：只输出一列数字，用户（和后续图表）
+        # 都不知道每行是谁。有分组时同时按指标降序——Top N 类问题的默认期待。
+        gb = intent.get("group_by", []) or []
+        gb_cols = []
+        for did in gb:
+            if str(did) not in self.dimensions:
+                raise SemanticError(f"group_by 未知维度：{did}")
+            gb_cols.append(_ident(self.dimensions[str(did)]["column"]))
+        select_list = ", ".join(gb_cols + [f"{select_expr} AS {_ident(mid)}"])
+        sql = f"SELECT {select_list} FROM {table}"
 
         conds = []
         condition = str(metric.get("condition", "")).strip()
@@ -398,14 +478,9 @@ class SemanticLayer:
         if conds:
             sql += " WHERE " + " AND ".join(conds)
 
-        gb = intent.get("group_by", []) or []
-        if gb:
-            cols = []
-            for did in gb:
-                if str(did) not in self.dimensions:
-                    raise SemanticError(f"group_by 未知维度：{did}")
-                cols.append(_ident(self.dimensions[str(did)]["column"]))
-            sql += " GROUP BY " + ", ".join(cols)
+        if gb_cols:
+            sql += " GROUP BY " + ", ".join(gb_cols)
+            sql += f" ORDER BY {_ident(mid)} DESC"
 
         limit = int(getattr(config, "DEFAULT_ROW_LIMIT", 0) or 0)
         if limit > 0:
@@ -417,11 +492,21 @@ class SemanticLayer:
         return sql
 
     # ---------- 气泡口径回显 ----------
+    _AGG_LABEL = {
+        "count": "计数", "count_distinct": "去重计数", "sum": "求和",
+        "avg": "平均", "max": "最大值", "min": "最小值",
+    }
+
     def echo_line(self, intent: dict) -> str:
-        """命中口径回显内容（不含前缀）；前缀由 i18n chat.echo 按语言提供。"""
+        """命中口径回显内容（不含前缀）；前缀由 i18n chat.echo 按语言提供。
+
+        聚合方式必须回显：YAML 的 metric.aggregation 会覆盖 LLM 输出，
+        用户问「平均」而口径是「求和」时，只有回显能让他看出来口径没被偷换。
+        """
         mid = str(intent.get("metric", ""))
         mname = str(self.metrics.get(mid, {}).get("name", mid))
-        parts = [f"metric={mname}"]
+        agg = str(intent.get("aggregation") or "count").lower()
+        parts = [f"metric={mname}（{self._AGG_LABEL.get(agg, agg)}）"]
         for f in intent.get("filters", []) or []:
             did = str(f.get("dimension", ""))
             dname = str(self.dimensions.get(did, {}).get("name", did))
@@ -430,3 +515,51 @@ class SemanticLayer:
         pid = str(tr.get("preset", "all") or "all")
         parts.append(f"时间={self.time_presets.get(pid, {}).get('name', pid)}")
         return " · ".join(parts)
+
+    # ---------- 指标-问题一致性护栏（确定性，不依赖模型自觉） ----------
+
+    @staticmethod
+    def _vocab_tokens(s):
+        """口径词的匹配单元：英文/数字串（>=3字符，小写）+ 中文二元组。
+
+        同义词是完整词（如「刷写失败」），用户问题里往往只出现片段（如
+        「失败」），所以把词拆成二元组做子串级匹配。
+        """
+        toks = set()
+        for run in re.findall(r"[A-Za-z0-9_]{3,}", (s or "").lower()):
+            toks.add(run)
+        for seg in re.findall(r"[\u4e00-\u9fff]+", s or ""):
+            if len(seg) == 1:
+                toks.add(seg)
+            for i in range(len(seg) - 1):
+                toks.add(seg[i:i + 2])
+        return toks
+
+    def metric_match_error(self, question: str, mid: str) -> str:
+        """问题措辞指向别的指标、却没提所选指标时返回错误信息；"" 表示通过。
+
+        场景：小模型被对话历史锚定——上一轮问「成功」、本轮问「失败」，
+        模型照抄上轮的 metric。白名单校验拦不住这种错（success_count 本来
+        就在白名单里），这里用措辞交叉检查兜住：问题里能匹配到其他指标的
+        词汇、却匹配不到所选指标的任何词汇，就打回重试。两边都匹配不到
+        （问题太泛或用词不同）时放行——只拦明枪，不猜暗枪。
+        """
+        if not question or mid not in self.metrics:
+            return ""
+        q = self._vocab_tokens(question)
+        if not q:
+            return ""
+
+        def hit(m):
+            words = [str(m.get("name", ""))] + [str(s) for s in (m.get("synonyms") or [])]
+            return bool(q & self._vocab_tokens(" ".join(words)))
+
+        if hit(self.metrics[mid]):
+            return ""
+        others = [str(m.get("name", k))
+                  for k, m in self.metrics.items() if k != mid and hit(m)]
+        if not others:
+            return ""
+        return (f"问题措辞指向指标「{'、'.join(others)}」，但选择了"
+                f"「{self.metrics[mid].get('name', mid)}」。"
+                f"metric 必须只根据本轮问题选择，禁止沿用历史对话里的指标。")

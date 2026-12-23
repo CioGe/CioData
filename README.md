@@ -40,7 +40,7 @@ git clone <your-fork-or-this-repo>
 cd CioData
 python launcher.py             # auto-creates .venv, installs deps (mirror fallback), then runs
 # or: double-click run.bat (Windows)
-python selfcheck.py            # core self-checks (524 items)
+python selfcheck.py            # core self-checks (569 items)
 ```
 
 `launcher.py` uses your **system Python** (3.9–3.12 recommended; 3.12 best for `customtkinter`), creates a local `.venv`, installs `requirements.txt` with mirror fallback, and starts the app.
@@ -56,7 +56,7 @@ To connect Databricks on the source build, double-click **`install_databricks.ba
 | 💾 **Project Files** | Top of the sidebar — `Save Project As…` / `Open Project…` packs the loaded data, every dashboard tile, the SQL and the ticked columns into one `.cioproj`; reopens anywhere, even after the source file is gone |
 | 📁 Data Source | Local Excel(.xlsx/.xls)/CSV; Databricks SQL (built-in in portable, installable for source) |
 | 📝 SQL Editor | Line numbers + keyword highlighting, Ctrl+Enter to run, SQLite dialect |
-| 📋 Results Table | Pagination / click header to sort / double-click a cell to copy / one-click CSV export (UTF-8 BOM) |
+| 📋 Results Table | Pagination / right-click header (sort · rename · hide · add calculated column) / `A · name` column letters / hold & drag to reorder / double-click a cell to copy / one-click CSV export (UTF-8 BOM) |
 | 📊 **Dashboard** | Switch to a 16:9 canvas: drag chart / pivot / KPI / text tiles anywhere, snap to grid, resize freely; layout follows the window and persists |
 | 🤖 AI Chat | Natural language → SQL, one-click "Adopt & Run" or "Adopt only" |
 | 🧩 **SQL Snippet Storage** | **10 slots by default** on the top-right (adjustable 1–50): name display + edit popup + adopt into editor |
@@ -148,6 +148,21 @@ Every column offered in those dialogs is **exactly what the Data page is showing
 
 Numbers over 10,000 are abbreviated (1.2K / 1.2M / 1.3B in English, 1.2万 / 1.3亿 in Chinese); large scatter data is evenly sampled with the sample size shown in the hint bar.
 
+### New: Data-page Column Operations (v3.7)
+
+Results-table headers now read "**A · column name**": the letter is the column's **positional ID** (just like Excel) and is what calculated-column formulas reference — renaming a column never breaks a formula. Left-clicking a header **no longer sorts** (no more accidents); column operations live in the **right-click menu**:
+
+- **Sort**: ascending / descending / clear — menu-only
+- **Rename**: display name only; the letter, formulas and AI references stay intact
+- **Hide this column**: gone from the current view, re-check it under Visible Fields; hidden columns keep their letters
+- **＋ Add calculated column**: write the formula with column letters, e.g. `ROUND((B - C) / B * 100, 1)`; supports `+ - * / %` plus a function whitelist (ROUND / ABS / COALESCE / IFNULL / UPPER / LOWER / SUBSTR…). Aggregates (SUM / AVG / COUNT / single-argument MIN/MAX) are **materialized as a constant column** (e.g. "total of B") instead of collapsing the table to one row. The dialog offers letter / function chips, live validation and a "Preview" of the first rows; the new column is really appended to the result — exportable and chartable
+- **Hold & drag a header** to reorder: after ~0.5 s (or hold and move), drop on another column — the left half inserts before it, the right half after; letters follow the position (like Excel)
+- **? Help**: the table toolbar opens a quick cheat-sheet (letters / menu / drag / calculated columns)
+
+Formula safety follows the same trust model as the semantic layer: columns are referenced by letter only, functions go through a whitelist, and comparison operators and semicolons are rejected outright — you cannot write an expression that modifies data; an injection payload is locked inside a string literal, so the read-only check still passes and no data is touched.
+
+The semantic layer gains **derived metrics** in lockstep: `metrics.*.expression` takes a row-level arithmetic expression (mutually exclusive with `value_column`), so `expression: sale_price - unit_cost` with `aggregation: sum` compiles to `SUM((sale_price - unit_cost))` — "total gross margin" no longer needs a helper column. Aggregates are not allowed inside the expression (no double aggregation); with `meta.columns` declared, column names are validated at load time, otherwise at compile time against the real data. The GUI YAML editor gained the matching field with mutual-exclusion validation.
+
 ### New: Session Restore
 
 Close the app and reopen it — your work is still there. On startup CioData re-reads the last data source, replays the last successfully executed SQL, and restores the SQL editor text, checked columns, page and page size, plus the AI conversation.
@@ -168,11 +183,16 @@ A "🧩 Semantic Layer" button sits at the top of the AI panel. Once a YAML is l
 - **Definitions stay private**: the model sees only names + synonyms + descriptions + allowed values; `condition`, real column names and time SQL fragments never enter the prompt.
 - **No silent mismatch**: if the user asks for a value outside the enum whitelist, the model must emit `__OUT_OF_LIST__` — validation fails immediately and falls back instead of substituting a look-alike value.
 - **Value mapping (prefix / grouping)**: a dimension can define `value_map` to map a logical value to a SQL fragment, e.g. `Wave1: wave LIKE 'Wave1%'` — asking for Wave1 then matches Wave1.1 / Wave1x. The map never enters the prompt, so the LLM cannot write wildcards itself.
+- **Derived metrics**: a metric can define `expression` (row-level arithmetic, e.g. `sale_price - unit_cost`) instead of `value_column` — compiled as `SUM((sale_price - unit_cost))` with `aggregation: sum`; no aggregates allowed inside, so there is no double aggregation.
 - **Matched-definition echo**: above the compiled SQL you see "Matched: metric=… · wave=… · time=…" so you can verify the system understood you.
 - **Automatic fallback**: no YAML / two failed validations / compile error → Text-to-SQL, with a "Text-to-SQL fallback mode" tag on the bubble.
 - **Remembers the path**: the loaded YAML path is stored in `settings.json` and reloaded on startup.
 
 A `semantic_layer.example.yaml` skeleton ships with the app (placeholders only, no invented business data). The old "🧠 Prompts" section (templates / custom rules / advanced system prompt) is gone — put business rules into YAML `condition` instead.
+
+### New: MCP Server (v3.7)
+
+`mcp_server.py` in the package root exposes the same engine to any MCP client over **stdio** (JSON-RPC 2.0, one message per line, protocol `2025-06-18`) with **zero third-party dependencies** — point the client at `python mcp_server.py`. The client's own model does the intent step (read `list_options` → fill intent JSON), while the server keeps the deterministic guardrails: `load_data`, `load_semantic`, `list_options`, `compile_sql`, `execute_sql`, `get_schema`. With no path argument, `load_data` / `load_semantic` reuse the last source and YAML path recorded in `settings.json`; `execute_sql` applies the same read-only check and caps rows at 1000.
 
 ### New: Run Log
 
@@ -228,7 +248,8 @@ Load one and ask in plain language, e.g. *"top 10 products by profit in Beijing"
 - [README.zh-CN.md](README.zh-CN.md) — 中文说明 Chinese README
 - [使用手册.md](使用手册.md) — illustrated user manual (Chinese)
 - [便携版说明.md](便携版说明.md) — portable build & run guide (Chinese)
-- [RELEASE_NOTES_v3.6.md](RELEASE_NOTES_v3.6.md) — English release notes (ready to paste into a GitHub Release)
+- [RELEASE_NOTES_v3.7.md](RELEASE_NOTES_v3.7.md) — English release notes for v3.7 (ready to paste into a GitHub Release)
+- [RELEASE_NOTES_v3.6.md](RELEASE_NOTES_v3.6.md) — English release notes for v3.6
 - [OPEN_SOURCE_STATEMENT.md](OPEN_SOURCE_STATEMENT.md) — open-source statement
 - [LICENSE](LICENSE) — MIT license
 
@@ -245,7 +266,9 @@ CioData/
 ├── session.py           # session snapshot validation / source probe / re-read
 ├── project.py           # .cioproj archive: zip(data.csv + layout.json + meta.json), UI-free
 ├── semantic_layer.py    # YAML load / intent validation / deterministic SQL compile
-├── i18n.py              # zh/en UI strings (390 fully-paired keys)
+├── calc_columns.py      # calculated-column formulas: letter resolution + safe arithmetic parser (shared with expression)
+├── mcp_server.py        # MCP server (stdio JSON-RPC): the same engine for external AI clients
+├── i18n.py              # zh/en UI strings (425 fully-paired keys)
 ├── data_loader.py       # Excel/CSV/Databricks loading
 ├── sql_engine.py        # in-memory SQLite engine + read-only checks + timeout
 ├── charting.py          # chart engine: column profiling, smart defaults, Figure building
@@ -265,9 +288,11 @@ CioData/
 │   ├── run_log_view.py  # collapsible run-log cards (live refresh, keeps expansion)
 │   ├── sql_snippets.py  # SQL snippet storage (10 slots by default, adjustable)
 │   ├── sql_editor.py    # line-numbered highlighted editor
-│   ├── data_table.py    # paginated sortable table
+│   ├── data_table.py    # paginated table: column letters, header menu, drag reorder
+│   ├── column_dialogs.py# calculated-column / rename dialogs (chips, live validation, preview)
+│   ├── help_window.py   # data-page quick-help window (letters / menu / drag / calculated columns)
 │   └── ...
-├── selfcheck.py         # core self-checks (524 items)
+├── selfcheck.py         # core self-checks (569 items)
 ├── generate_sample.py   # Chinese sample-data generator
 ├── generate_sample_en.py# English sample-data generator
 ├── assets/              # logo, sidebar icons (icons/) + README screenshots
@@ -310,7 +335,7 @@ Provided "as is", without warranty of any kind. Validate AI-generated SQL before
 
 ### Contributing
 Issues and Pull Requests are welcome. Before submitting:
-1. Keep zh/en copy in sync (`i18n.py` pairs zh/en keys one-to-one; currently 226 groups);
+1. Keep zh/en copy in sync (`i18n.py` pairs zh/en keys one-to-one; currently 425 groups);
 2. Any user-visible string must go through `i18n.t()` — no hard-coding;
 3. Follow the existing code style (type hints and Chinese comments are fine).
 

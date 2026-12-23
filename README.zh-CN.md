@@ -40,7 +40,7 @@ git clone <your-fork-or-this-repo>
 cd CioData
 python launcher.py             # 自动创建 .venv、装依赖（多镜像回退）后启动
 # 或直接双击 run.bat（Windows）
-python selfcheck.py            # 核心逻辑自检（524 项）
+python selfcheck.py            # 核心逻辑自检（569 项）
 ```
 
 `launcher.py` 使用**本机 Python**（推荐 3.12；3.9–3.12 均可，`customtkinter` 在 3.12 上最稳），自动创建本地 `.venv`、按 `requirements.txt` 安装依赖（清华/阿里/官方镜像自动回退），然后启动应用。
@@ -56,7 +56,7 @@ python selfcheck.py            # 核心逻辑自检（524 项）
 | 💾 **项目存档** | 侧栏最上方 `项目另存为…` / `加载项目…`：把当前数据 + 展示页全部图表 + SQL + 勾选列打包成一个 `.cioproj`，换机器、源文件被删也照样能开 |
 | 📁 数据源 | 本地 Excel(.xlsx/.xls)/CSV；Databricks SQL 连接（便携版内置，源码版一键装） |
 | 📝 SQL 编辑器 | 行号 + 关键字高亮，Ctrl+Enter 运行，SQLite 方言 |
-| 📋 结果表格 | 分页 / 点表头排序 / 双击单元格复制 / 一键导 CSV（UTF-8 BOM） |
+| 📋 结果表格 | 分页 / 右键表头（排序 · 重命名 · 隐藏 · 新增计算列）/ 列代号 A·列名 / 长按拖动换列序 / 双击单元格复制 / 一键导 CSV（UTF-8 BOM） |
 | 📊 **数据展示页** | 一键切到 16:9 大画布：拖拽摆放图表 / 透视表 / 数值卡 / 文字块，网格吸附、自由缩放，布局随窗口自适应并自动记忆 |
 | 🤖 AI 对话 | 自然语言 → SQL，一键「采用并执行」或「仅采用」 |
 | 🧩 **SQL 语句 DIY 存储** | **右侧默认 10 个槽位（可增减 1–50）**：名称显示 + 编辑弹窗（自定义名称/语句）+ 采用（一键置入编辑器） |
@@ -148,6 +148,21 @@ python selfcheck.py            # 核心逻辑自检（524 项）
 
 ---
 
+### 新增：数据处理页列操作（v3.7）
+
+结果表格的表头升级为「**A · 列名**」：字母是列的**位置代号**（和 Excel 一样），计算列公式通过代号引用列，**重命名列不会弄碎公式**。左键单击表头**不再排序**（防误触），列操作全部收进**右键菜单**：
+
+- **排序**：升序 / 降序 / 取消，只能从菜单进
+- **重命名列**：只改显示名，代号不变，公式与 AI 引用不受影响
+- **隐藏此列**：当前视图不显示，在左侧「显示字段」勾选即找回；隐藏列代号保留
+- **＋ 新增计算列**：用字母代号写算术公式（如 `ROUND((B - C) / B * 100, 1)`），支持 `+ - * / %` 与函数白名单（ROUND / ABS / COALESCE / IFNULL / UPPER / LOWER / SUBSTR…）；聚合函数（SUM / AVG / COUNT / 单参数 MIN/MAX）物化成**整列相同的常量列**（如「B 列合计」），不会把表折叠成一行。对话框提供代号 / 函数一键插入、实时校验和「预览」试算，新列真实追加进结果集，可导出、可继续出图
+- **长按拖动表头换列序**：按住约半秒（或按住后横移）拖到目标列上松手，落在**左半边插到前面、右半边插到后面**；代号跟位置走（同 Excel）
+- **？ 帮助**：表格工具栏一键打开速查说明（列代号 / 右键菜单 / 拖动 / 计算列）
+
+公式安全与语义层同一信任模型：列只能用代号引用、函数走白名单、比较符与分号一律拒绝——写不出会改动数据的表达式；注入负载（如 `'); DROP TABLE df; --'`）会被锁进字符串字面量，只读校验照常通过、数据分毫无伤。
+
+语义层同步支持**派生指标**：`metrics.*.expression` 写行级算术表达式（与 `value_column` 互斥），如 `expression: sale_price - unit_cost` 配 `aggregation: sum` 编译成 `SUM((sale_price - unit_cost))`——「总毛利」这类口径不再需要先造一列。表达式内不允许聚合函数（防双重聚合）；`meta.columns` 声明时加载期即校验列名，否则编译期以实际数据为准。GUI YAML 编辑器同步增加该字段与互斥校验。
+
 ### 新增：关闭后恢复上次会话
 
 关掉软件再打开，进度还在。启动时自动重新读取上次的数据源、回放上次成功执行的 SQL，并还原 SQL 编辑器文本、字段勾选、页码、每页行数，以及 AI 对话记录。
@@ -168,11 +183,16 @@ python selfcheck.py            # 核心逻辑自检（524 项）
 - **口径不外泄**：给模型的只有「指标名 + 同义词 + 说明 + 可选值」；`condition`、真实列名、时间 SQL 片段永远不进提示词。
 - **防静默错配**：用户问的值不在枚举白名单里时，模型必须填 `__OUT_OF_LIST__`，校验层直接判失败走兜底，绝不拿近似值顶替。
 - **值映射（前缀 / 分组）**：维度可加 `value_map`，把「逻辑值」映射到 SQL 片段，如 `Wave1: wave LIKE 'Wave1%'`——用户说 Wave1 就能匹配 Wave1.1 / Wave1x。映射表不进提示词，LLM 不能自己写通配符。
+- **派生指标**：指标可定义 `expression`（行级算术，如 `sale_price - unit_cost`）代替 `value_column`——配 `aggregation: sum` 编译成 `SUM((sale_price - unit_cost))`；表达式内不允许聚合函数，杜绝双重聚合。
 - **气泡口径回显**：编译出的 SQL 上方显示「命中：metric=… · 波次=… · 时间=…」，一眼核对系统理解是否正确。
 - **失败自动兜底**：未加载 YAML / 两次校验不过 / 编译失败 → 走 Text-to-SQL，气泡标注「Text-to-SQL 兜底模式」。
 - **路径自动记忆**：加载过的 YAML 路径写进 `settings.json`，下次启动自动重载。
 
 随包附 `semantic_layer.example.yaml` 骨架，只有占位示例，不塞编造的业务数据。原「🧠 提示词」配置区（模板 / 自定义规则 / 高级 system prompt）已删除，业务口径请写进 YAML 的 `condition`。
+
+### 新增：MCP 服务器（v3.7）
+
+包根目录的 `mcp_server.py` 通过 **stdio**（JSON-RPC 2.0，每行一条消息，协议 `2025-06-18`）把同一套能力开放给任意 MCP 客户端，**零第三方依赖**——让客户端执行 `python mcp_server.py` 即可接入。意图识别由客户端自己的模型完成（读 `list_options` → 填意图 JSON），服务端保留全部确定性护栏：`load_data`、`load_semantic`、`list_options`、`compile_sql`、`execute_sql`、`get_schema`。`load_data` / `load_semantic` 不传路径时会沿用 `settings.json` 里上次的数据源与 YAML 路径；`execute_sql` 走同一套只读校验，单次最多返回 1000 行。
 
 ### 新增：运行日志（Run Log）
 
@@ -228,7 +248,8 @@ AI 面板顶部可切「对话 / 日志」。每次提问生成一条 Run，按 
 - [README.md](README.md) — English README 英文说明
 - [使用手册.md](使用手册.md) — 图文使用指南
 - [便携版说明.md](便携版说明.md) — 便携版打包与运行
-- [RELEASE_NOTES_v3.6.md](RELEASE_NOTES_v3.6.md) — 英文 Release 说明（可直接贴到 GitHub Release）
+- [RELEASE_NOTES_v3.7.md](RELEASE_NOTES_v3.7.md) — 英文 Release 说明（v3.7，可直接贴到 GitHub Release）
+- [RELEASE_NOTES_v3.6.md](RELEASE_NOTES_v3.6.md) — 英文 Release 说明（v3.6）
 - [CioData_开源声明.md](CioData_开源声明.md) — 开源声明（中文）
 - [OPEN_SOURCE_STATEMENT.md](OPEN_SOURCE_STATEMENT.md) — open-source statement (English)
 - [LICENSE](LICENSE) — MIT 许可证
@@ -246,7 +267,9 @@ CioData/
 ├── session.py           # 会话快照校验 / 数据源探测 / 重新读取
 ├── project.py           # .cioproj 项目存档：zip(data.csv + layout.json + meta.json)，不依赖 UI
 ├── semantic_layer.py    # YAML 加载 / 意图校验 / 确定性 SQL 编译
-├── i18n.py              # 中英文界面字符串（391 键全量配对）
+├── calc_columns.py       # 计算列公式：代号解析 + 安全算术解析器（与 expression 共用）
+├── mcp_server.py         # MCP 服务器（stdio JSON-RPC）：把同一套能力开放给外部 AI 客户端
+├── i18n.py              # 中英文界面字符串（425 键全量配对）
 ├── data_loader.py       # Excel/CSV/Databricks 加载
 ├── sql_engine.py        # SQLite 内存引擎 + 只读校验 + 超时保护
 ├── charting.py          # 图表引擎：列类型画像 / 智能选图 / 生成 Figure
@@ -266,9 +289,11 @@ CioData/
 │   ├── run_log_view.py  # 运行日志折叠卡片（运行中实时刷新、保留展开态）
 │   ├── sql_snippets.py  # SQL 语句 DIY 存储（默认 10 槽位，可增减）
 │   ├── sql_editor.py    # 行号 + 高亮编辑器
-│   ├── data_table.py    # 分页排序表格
+│   ├── data_table.py    # 分页表格：列代号 / 右键菜单 / 长按拖动换列序
+│   ├── column_dialogs.py# 计算列 / 重命名弹窗（代号与函数一键插入、实时校验、预览）
+│   ├── help_window.py   # 数据处理页速查帮助窗（列代号 / 菜单 / 拖动 / 计算列）
 │   └── ...
-├── selfcheck.py         # 自检（524 项）
+├── selfcheck.py         # 自检（569 项）
 ├── generate_sample.py   # 中文示例数据生成
 ├── generate_sample_en.py# 英文示例数据生成
 ├── assets/              # 图标、侧栏小图标（icons/）与 README 截图
@@ -310,7 +335,7 @@ CioData/
 
 ### 参与贡献
 欢迎 Issue 与 Pull Request。提交前请：
-1. 保持中英双语文案同步（`i18n.py` 中 zh/en 键一一对应，当前 226 组）；
+1. 保持中英双语文案同步（`i18n.py` 中 zh/en 键一一对应，当前 425 组）；
 2. 新增可见文案必须走 `i18n.t()`，不允许硬编码；
 3. 遵循现有代码风格（类型提示、中文注释均可）。
 

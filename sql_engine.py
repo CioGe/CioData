@@ -18,23 +18,47 @@ import i18n
 # 只列「一旦出现就一定是写操作/危险操作」的词，避免误伤正常查询。
 # 注意：不要放 SHOW/DESCRIBE/CACHE 这类本身只读的命令，
 # 也不要放 SET/USE（它们常出现在字符串或列名里，会误判）。
+# REPLACE / CONVERT / TRUNCATE 不在这里：它们同时也是常见只读函数
+# （REPLACE(col,'a','b') / CONVERT(x, type) / TRUNCATE(x, d)），词边界
+# 分不开「函数」和「写命令」，只能进 _FORBIDDEN_PATTERNS 按短语精确拦写形态。
 _FORBIDDEN_KEYWORDS = [
     # 标准 DML / DDL
     "INSERT", "UPDATE", "DELETE", "DROP",
-    "ALTER", "CREATE", "TRUNCATE", "REPLACE",
+    "ALTER", "CREATE",
     "MERGE", "UPSERT",
     # 权限与库级运维
     "ATTACH", "DETACH", "VACUUM", "PRAGMA",
     "GRANT", "REVOKE", "ANALYZE", "REINDEX",
     # Databricks / Spark SQL 特有写操作
     "OPTIMIZE", "ZORDER", "FSCK", "REPAIR", "MSCK",
-    "RESTORE", "CONVERT",
-    "COPY", "OVERWRITE", "LOAD", "EXPORT",
+    "RESTORE", "EXPORT", "COPY", "OVERWRITE", "LOAD",
 ]
+
+# 同名「函数 + 写命令」的词，按短语拦写形态：
+#   REPLACE INTO ...     SQLite / MySQL 写入（CREATE OR REPLACE 已被 CREATE 覆盖）
+#   CONVERT TO ...       Databricks 表格式转换（CONVERT TO DELTA/PARQUET）
+#   TRUNCATE TABLE ...   截断表（SQLite 不支持 TRUNCATE；语句又必须 SELECT/WITH
+#                        开头，省略 TABLE 的写法实际进不来，短语够用）
+_FORBIDDEN_PATTERNS = [
+    r"\bREPLACE\s+INTO\b",
+    r"\bCONVERT\s+TO\b",
+    r"\bTRUNCATE\s+TABLE\b",
+]
+
+# validate_sql（本地 SQLite）允许的语句前缀；validate_readonly_query 更严，只认 SELECT/WITH
 _ALLOWED_PREFIX = ("SELECT", "WITH", "EXPLAIN")
 
-# Databricks 额外收紧：WITH 子句只能是 SELECT，不能包住写操作
-_WRITE_IN_CTE = ("INSERT", "UPDATE", "DELETE", "MERGE", "CREATE", "DROP", "ALTER")
+
+def _find_forbidden(s_upper: str) -> str:
+    """返回命中的写操作关键字/短语（供错误信息展示），未命中返回空串。"""
+    for kw in _FORBIDDEN_KEYWORDS:
+        if re.search(r"\b" + kw + r"\b", s_upper):
+            return kw
+    for pat in _FORBIDDEN_PATTERNS:
+        m = re.search(pat, s_upper)
+        if m:
+            return re.sub(r"\s+", " ", m.group(0))
+    return ""
 
 
 def _strip_comments(sql: str) -> str:
@@ -47,6 +71,7 @@ def _strip_comments(sql: str) -> str:
 
     sql = re.sub(r"'(?:[^']|'')*'", _protect, sql)
     sql = re.sub(r'"(?:[^"]|"")*"', _protect, sql)
+    sql = re.sub(r"`[^`]*`", _protect, sql)   # Databricks/MySQL 风格标识符
     sql = re.sub(r"--[^\n]*", "", sql)
     sql = re.sub(r"/\*.*?\*/", "", sql, flags=re.DOTALL)
     sql = re.sub(r"\x00(\d+)\x00", lambda m: literals[int(m.group(1))], sql)
@@ -54,10 +79,33 @@ def _strip_comments(sql: str) -> str:
 
 
 def _mask_literals(sql: str) -> str:
-    """把字符串/标识符字面量替换为空串，避免字面量内容干扰安全校验。"""
+    """把字符串/标识符字面量替换为空串，避免字面量内容干扰安全校验。
+
+    双引号和反引号都是标识符引用（SQLite / Databricks / MySQL 方言），
+    一并遮蔽：列名叫 `update` 不应触发写关键字误报（fail-closed 但误伤）。
+    """
     masked = re.sub(r"'(?:[^']|'')*'", "''", sql)
     masked = re.sub(r'"(?:[^"]|"")*"', '""', masked)
+    masked = re.sub(r"`[^`]*`", "``", masked)
     return masked
+
+
+def check_fragment_readonly(fragment: str) -> Tuple[bool, str]:
+    """校验语义层 YAML 里的原始 SQL 片段（condition / time sql / value_map）。
+
+    片段不是完整语句，套不了 validate_readonly_query 的 SELECT 前缀检查；
+    这里只做「剥注释 + 遮蔽字面量（含反引号标识符）+ 写关键字」检查。
+    供语义层**加载期** fail-fast：管理员一保存就能发现片段写错，
+    而不是等到某次提问编译出 SQL 才被最后一道只读校验拦下。
+    编译后的完整 SQL 仍会过 validate_readonly_query，这里是前移不是替代。
+    """
+    if not fragment or not str(fragment).strip():
+        return True, ""
+    masked = _mask_literals(_strip_comments(str(fragment)))
+    hit = _find_forbidden(masked.upper())
+    if hit:
+        return False, i18n.t("err.forbidden_kw", kw=hit)
+    return True, ""
 
 
 def validate_readonly_query(sql: str) -> Tuple[bool, str]:
@@ -67,9 +115,8 @@ def validate_readonly_query(sql: str) -> Tuple[bool, str]:
     比 validate_sql() 更严的地方：
       1. 只允许 SELECT / WITH 开头（不允许 EXPLAIN，远程库上没必要）
       2. 分号堆叠一律拒绝（Databricks 协议支持多语句，分号后会被执行）
-      3. WITH 子句内部不允许出现写操作关键字（防 WITH x AS (...) DELETE）
-      4. 先剥注释再校验，防 /* */ 绕过
-      5. 引号内的字符串不参与关键字匹配，防 'DELETE' 这类字面量误伤
+      3. 先剥注释再校验，防 /* */ 绕过
+      4. 引号内的字符串不参与关键字匹配，防 'DELETE' 这类字面量误伤
 
     返回 (是否通过, 错误信息)。通过时错误信息为 ""。
     """
@@ -93,19 +140,13 @@ def validate_readonly_query(sql: str) -> Tuple[bool, str]:
         return False, i18n.t("err.only_select")
 
     # 2) 任何位置出现写操作关键字都拒绝
-    for kw in _FORBIDDEN_KEYWORDS:
-        if re.search(r"\b" + kw + r"\b", s_upper):
-            return False, i18n.t("err.forbidden_kw", kw=kw)
+    hit = _find_forbidden(s_upper)
+    if hit:
+        return False, i18n.t("err.forbidden_kw", kw=hit)
 
     # 3) 禁止堆叠语句：遮蔽后的语句中间不允许再有分号
     if ";" in masked:
         return False, i18n.t("err.multi_stmt")
-
-    # 4) WITH 开头时，CTE 体内不允许写操作（双保险，正常已被第 2 条拦住）
-    if s_upper.startswith("WITH"):
-        for kw in _WRITE_IN_CTE:
-            if re.search(r"\b" + kw + r"\b", s_upper):
-                return False, i18n.t("err.forbidden_kw", kw=kw)
 
     return True, ""
 
@@ -121,9 +162,9 @@ def validate_sql(sql: str) -> Tuple[bool, str]:
     # 关键字与堆叠语句检查都在遮蔽字面量后的副本上进行，防止误伤
     masked = _mask_literals(check_src)
     s_upper = masked.upper()
-    for kw in _FORBIDDEN_KEYWORDS:
-        if re.search(r"\b" + kw + r"\b", s_upper):
-            return False, i18n.t("err.forbidden_kw", kw=kw)
+    hit = _find_forbidden(s_upper)
+    if hit:
+        return False, i18n.t("err.forbidden_kw", kw=hit)
     if ";" in masked:
         return False, i18n.t("err.multi_stmt")
     if not s_upper.startswith(_ALLOWED_PREFIX):

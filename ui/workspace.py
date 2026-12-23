@@ -21,6 +21,8 @@ class Workspace(ctk.CTkFrame):
           on_export(df)        导出CSV
           on_reset_sql()       重置SQL
           on_page_size(n)      每页行数变更
+          on_column_action(col, action)     列右键操作：rename / hide / calc
+          on_columns_reordered(col, target, before)  拖动换列序
         """
         super().__init__(master, fg_color=T.BG, corner_radius=0, **kw)
         self._fonts = FontsHolder.get()
@@ -55,6 +57,11 @@ class Workspace(ctk.CTkFrame):
             self,
             on_export=self._export,
             on_page_size_change=lambda n: self._cb.get("on_page_size", lambda _n: None)(n),
+            on_column_action=lambda c, a: self._cb.get(
+                "on_column_action", lambda _c, _a: None)(c, a),
+            on_columns_reordered=lambda c, t, b: self._cb.get(
+                "on_columns_reordered", lambda _c, _t, _b: None)(c, t, b),
+            on_help=self._cb.get("on_help"),
         )
         self.table.pack(fill="both", expand=True, padx=10, pady=(8, 10))
 
@@ -76,8 +83,9 @@ class Workspace(ctk.CTkFrame):
     def hide_msg(self):
         self.msg_label.pack_forget()
 
-    def set_data(self, df, page_size=None, keep_page=False):
-        self.table.set_data(df, page_size=page_size, keep_page=keep_page)
+    def set_data(self, df, page_size=None, keep_page=False, letters=None):
+        self.table.set_data(df, page_size=page_size, keep_page=keep_page,
+                            letters=letters)
 
     def refresh_table(self):
         self.table.refresh()

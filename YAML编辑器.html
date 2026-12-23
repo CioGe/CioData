@@ -240,7 +240,7 @@ function dumpYAML(st){
   for(const k of ['name','description','table','time_column'])
     L.push('  '+k+': '+dumpScalar((st.meta||{})[k]||''));
   L.push('');
-  const order={metrics:['name','synonyms','description','condition','aggregation','value_column'],
+  const order={metrics:['name','synonyms','description','condition','aggregation','value_column','expression'],
                dimensions:['name','column','synonyms','enum_values','value_map'],
                time_presets:['name','synonyms','sql']};
   for(const sec of ['metrics','dimensions','time_presets']){
@@ -292,7 +292,8 @@ const I18N={
   fSynonyms:'同义词', phSyn:'逗号分隔，例：活跃数,活跃量',
   fDescription:'说明', phDesc:'一句话说明，会进入 AI 提示词',
   fCondition:'业务条件（SQL 片段）<b>*</b>', phCond:"例：status = 'UPDATING'",
-  fAgg:'聚合方式', fValueCol:'值列', phValueCol:'sum/avg 等非 count 聚合时必填',
+   fAgg:'聚合方式', fValueCol:'值列', phValueCol:'sum/avg 等非 count 聚合时必填',
+   fExpression:'派生表达式（与值列二选一）', phExpression:"行级算术，例：sale_price - unit_cost",
   fColumn:'真实列名 <b>*</b>', phColumn:'例：wave',
   fEnum:'枚举白名单', phEnum:'逗号分隔；留空 = 开放维度',
   fValueMap:'值映射（可选）', phValueMap:"每行：逻辑值 => SQL片段，例 Wave1 => wave LIKE 'Wave1%'",
@@ -310,7 +311,8 @@ const I18N={
   invalidHead:'⚠ {n} 处需要检查（仍可导出，但主程序可能拒绝加载）：',
   errMetaName:'meta.name 不能为空', errMetaTable:'meta.table 不能为空（本地数据填 df）',
   errRequired:'{sec}.{id}：「{label}」必填',
-  errAgg:'{sec}.{id}：聚合方式为 {agg}，必须填值列',
+   errAgg:'{sec}.{id}：聚合方式为 {agg}，必须填值列或派生表达式',
+   errExclusive:'{sec}.{id}：值列与派生表达式只能填一个',
   errWrite:'{sec}.{id}：{k} 含写操作关键字，运行时会被只读校验拦截',
   errMapFormat:'{sec}.{id}：值映射每行必须是「逻辑值 => SQL片段」',
   errMapKey:'{sec}.{id}：值映射的「{key}」不在枚举白名单里，LLM 永远填不到它',
@@ -338,6 +340,7 @@ const I18N={
   fDescription:'Description', phDesc:'One line shown in the AI prompt',
   fCondition:'Business condition (SQL)<b>*</b>', phCond:"e.g. status = 'UPDATING'",
   fAgg:'Aggregation', fValueCol:'Value column', phValueCol:'required for sum/avg and other non-count aggregations',
+  fExpression:'Derived expression (either/or with value column)', phExpression:"row-level arithmetic, e.g. sale_price - unit_cost",
   fColumn:'Real column <b>*</b>', phColumn:'e.g. wave',
   fEnum:'Enum whitelist', phEnum:'comma separated; empty = open dimension',
   fValueMap:'Value mapping (optional)', phValueMap:"one per line: logical value => SQL fragment, e.g. Wave1 => wave LIKE 'Wave1%'",
@@ -355,7 +358,8 @@ const I18N={
   invalidHead:'⚠ {n} issues to check (export still works, but CioData may reject the file):',
   errMetaName:'meta.name is required', errMetaTable:'meta.table is required (use df for local data)',
   errRequired:'{sec}.{id}: "{label}" is required',
-  errAgg:'{sec}.{id}: aggregation {agg} needs a value column',
+  errAgg:'{sec}.{id}: aggregation {agg} needs a value column or a derived expression',
+  errExclusive:'{sec}.{id}: value column and derived expression are mutually exclusive',
   errWrite:'{sec}.{id}: {k} contains a write keyword; the read-only check will block it',
   errMapFormat:'{sec}.{id}: each value-map line must be "logical value => SQL fragment"',
   errMapKey:'{sec}.{id}: value-map key "{key}" is not in the enum whitelist — the LLM can never fill it',
@@ -414,6 +418,7 @@ const FIELDS={
     {k:'condition',label:'fCondition',ph:'phCond',req:true,mono:true},
     {k:'aggregation',label:'fAgg',type:'select',options:['count','count_distinct','sum','avg','max','min']},
     {k:'value_column',label:'fValueCol',ph:'phValueCol',mono:true},
+    {k:'expression',label:'fExpression',ph:'phExpression',mono:true},
   ],
   dimensions:[
     {k:'name',label:'fDisplayName',ph:'phMetricName',req:true},
@@ -588,16 +593,35 @@ function validateAndRender(){
         }
       }
       const agg=item.aggregation||'count';
-      if(agg!=='count'&&agg!=='count_distinct'&&!(item.value_column||'').trim()){
+      const hasExpr=(item.expression||'').trim().length>0;
+      const hasVal=(item.value_column||'').trim().length>0;
+      if(hasExpr&&hasVal){
+        errs.push(tr('errExclusive',{sec:sec,id:id}));mark(sec,id);
+      }
+      if(agg!=='count'&&agg!=='count_distinct'&&!hasVal&&!hasExpr){
         errs.push(tr('errAgg',{sec:sec,id:id,agg:agg}));mark(sec,id);
       }
-      for(const k of ['condition','sql']){
-        if(/\b(insert|update|delete|drop|alter|create|truncate)\b/i.test(item[k]||'')){
+      // 派生表达式与业务条件同口径：含写关键字就提前报警
+      // REPLACE/CONVERT/TRUNCATE 是常见只读函数名，只按短语拦写形态，
+      // 避免 REPLACE(col,'a','b') 这类合法清洗被误报。
+      const hasWriteKw = s => {
+        const t = String(s == null ? '' : s);
+        return /\b(insert|update|delete|drop|alter|create)\b/i.test(t)
+            || /\b(truncate\s+table|replace\s+into|convert\s+to)\b/i.test(t);
+      };
+      for(const k of ['condition','sql','expression']){
+        if(hasWriteKw(item[k])){
           errs.push(tr('errWrite',{sec:sec,id:id,k:k}));mark(sec,id);
         }
       }
       const vm=item.value_map;
       if(vm&&typeof vm==='object'&&!Array.isArray(vm)){
+        for(const frag of Object.values(vm)){
+          if(hasWriteKw(frag)){
+            errs.push(tr('errWrite',{sec:sec,id:id,k:'value_map'}));mark(sec,id);
+            break;
+          }
+        }
         for(const [key,frag] of Object.entries(vm)){
           if(!String(key).trim()||!String(frag==null?'':frag).trim()){
             errs.push(tr('errMapFormat',{sec:sec,id:id}));mark(sec,id);

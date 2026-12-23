@@ -16,7 +16,7 @@ LONG_TEXT = 3000
 
 
 class RunLogView(ctk.CTkScrollableFrame):
-    """运行日志列表（最新在最上）。"""
+    """运行日志列表（最新在最下，与 AI 对话一致）。"""
 
     def __init__(self, master, **kw):
         super().__init__(
@@ -30,16 +30,39 @@ class RunLogView(ctk.CTkScrollableFrame):
 
     # ---------- 对外 API ----------
     def render(self, runs):
-        """用完整的 Run 列表重绘（生成过程中每来一步就会重绘一次）。"""
+        """用完整的 Run 列表重绘（生成过程中每来一步就会重绘一次）。
+
+        顺序与 AI 对话一致：旧在上、新在下。重绘前记录用户是否贴在底部，
+        贴底才跟随滚动到最新——生成过程中能看到步骤长出来，但用户主动
+        上翻看历史时不打扰。
+        """
+        try:
+            at_bottom = self._parent_canvas.yview()[1] >= 0.98
+        except Exception:
+            at_bottom = True
         for w in self.winfo_children():
             w.destroy()
         self._runs = list(runs or [])
         if not self._runs:
             self._placeholder()
             return
-        for run in reversed(self._runs):
+        for run in self._runs:
             if isinstance(run, dict):
                 self._draw_run(run)
+        if at_bottom:
+            self._scroll_bottom()
+
+    def _scroll_bottom(self):
+        def _do():
+            try:
+                if self.winfo_exists():
+                    self._parent_canvas.yview_moveto(1.0)
+            except Exception:
+                pass  # 面板已被销毁（如语言切换重建），忽略
+        try:
+            self.after(60, _do)
+        except Exception:
+            pass
 
     def _placeholder(self):
         ctk.CTkLabel(

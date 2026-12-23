@@ -33,18 +33,29 @@ def _fmt_cell(v) -> str:
 
 
 class DataTable(ctk.CTkFrame):
-    def __init__(self, master, on_export=None, on_page_size_change=None, **kw):
+    _HOLD_MS = 400      # 长按多久判定为「拖动列」手势
+
+    def __init__(self, master, on_export=None, on_page_size_change=None,
+                 on_column_action=None, on_columns_reordered=None,
+                 on_help=None, **kw):
         super().__init__(master, fg_color=T.SURFACE, border_width=1,
                          border_color=T.BORDER, corner_radius=T.RADIUS, **kw)
         self._fonts = FontsHolder.get()
         self._on_export = on_export
         self._on_page_size_change = on_page_size_change
+        # 列操作回调（App 提供）：action ∈ rename / hide / calc
+        self._on_column_action = on_column_action
+        # 拖动换位回调：(drag_col, target_col, before)
+        self._on_columns_reordered = on_columns_reordered
 
         self.df = None
         self.page = 1
         self.page_size = 100
         self._sort_col = None
         self._sort_desc = False
+        self._letters = {}        # 列名 → 字母代号（完整结果列序，隐藏列也占号）
+        self._press_job = None   # 长按定时器
+        self._drag = None        # 拖动会话 {"col":..,"target":..}
 
         # ---------- 工具栏 ----------
         bar = ctk.CTkFrame(self, fg_color="transparent")
@@ -55,6 +66,9 @@ class DataTable(ctk.CTkFrame):
         self.export_btn = GhostButton(bar, text=i18n.t("ws.export"), command=self._export, height=28)
         self.export_btn.pack(side="right")
         self.export_btn.configure(state="disabled")
+        self.help_btn = GhostButton(bar, text=i18n.t("dt.help"),
+                                    command=on_help, height=28)
+        self.help_btn.pack(side="right", padx=(0, 10))
         # 出图入口已迁移到「数据展示页」的「＋ 图表」，数据处理页不再提供。
 
         # ---------- 表格 ----------
@@ -70,6 +84,12 @@ class DataTable(ctk.CTkFrame):
         table_frame.grid_rowconfigure(0, weight=1)
         table_frame.grid_columnconfigure(0, weight=1)
         self.tree.bind("<Double-1>", self._on_double_click)
+        # 列头交互：右键 = 菜单（排序/重命名/隐藏/计算列）；左键长按 = 拖动换位。
+        # 左键单击排序已按需求取消——排序只能从右键菜单进。
+        self.tree.bind("<Button-3>", self._on_header_menu)
+        self.tree.bind("<ButtonPress-1>", self._on_press)
+        self.tree.bind("<B1-Motion>", self._on_drag_motion)
+        self.tree.bind("<ButtonRelease-1>", self._on_release)
 
         # ---------- 分页栏 ----------
         self._build_pagination()
@@ -121,7 +141,12 @@ class DataTable(ctk.CTkFrame):
                         font=(self._fonts.ui_family, 11, "bold"))
 
     # ---------- 数据 ----------
-    def set_data(self, df, page_size=None, keep_page=False):
+    def set_data(self, df, page_size=None, keep_page=False, letters=None):
+        """letters：{列名: 字母代号}，由 App 按完整结果列序生成后传入。
+
+        表头显示「A · 列名」两段：代号是给计算列公式和 LLM 引用的稳定锚点，
+        列名允许随意重命名——代号不跟着变，公式不会碎。
+        """
         self.df = df
         if page_size:
             self.page_size = page_size
@@ -130,17 +155,30 @@ class DataTable(ctk.CTkFrame):
             self.page = 1
         self._sort_col = None
         self._sort_desc = False
+        self._letters = dict(letters or {})
         self._rebuild_columns()
         self.refresh()
+
+    def _heading_text(self, col) -> str:
+        label = str(col)
+        letter = self._letters.get(col)
+        if letter:
+            label = f"{letter} · {label}"
+        if col == self._sort_col:
+            label += " ▼" if self._sort_desc else " ▲"
+        return label
 
     def _rebuild_columns(self):
         cols = [str(c) for c in self.df.columns]
         self.tree["columns"] = cols
         for i, c in enumerate(cols):
-            self.tree.heading(c, text=c, command=lambda _c=c: self.sort_by(_c))
-            # 估算列宽：表头 + 前200行内容，封顶240px
+            # 左键单击排序已取消，heading 不再挂 command；
+            # 排序/重命名/隐藏/计算列全部走右键菜单。
+            self.tree.heading(c, text=self._heading_text(c))
+            # 估算列宽：表头 + 前200行内容，封顶240px（代号前缀 +4 字符）
             sample = self.df.iloc[:200, i].map(_fmt_cell)
-            longest = max([len(str(c))] + [len(s) for s in sample], default=8)
+            longest = max([len(self._heading_text(c))] + [len(s) for s in sample],
+                          default=8)
             width = min(max(longest * 8 + 24, 90), 240)
             self.tree.column(c, width=width, minwidth=70, stretch=False, anchor="w")
 
@@ -241,12 +279,78 @@ class DataTable(ctk.CTkFrame):
         self._refresh_headings()
         self.refresh()
 
+    def sort_explicit(self, col, desc):
+        """右键菜单入口：明确指定排序列与方向。"""
+        if col not in [str(c) for c in self.df.columns]:
+            return
+        self._sort_col = col
+        self._sort_desc = bool(desc)
+        self._refresh_headings()
+        self.refresh()
+
+    def clear_sort(self):
+        self._sort_col = None
+        self._sort_desc = False
+        self._refresh_headings()
+        self.refresh()
+
     def _refresh_headings(self):
         for c in self.tree["columns"]:
-            label = str(c)
-            if c == self._sort_col:
-                label += " ▼" if self._sort_desc else " ▲"
-            self.tree.heading(c, text=label, command=lambda _c=c: self.sort_by(_c))
+            self.tree.heading(c, text=self._heading_text(c))
+
+    # ---------- 列头右键菜单 ----------
+    def _on_header_menu(self, event):
+        if self.df is None:
+            return
+        col = self._header_col_at(event.x, event.y)
+        if not col:
+            return
+        light = ctk.get_appearance_mode() == "Light"
+        menu = tk.Menu(self, tearoff=0)
+        menu.configure(
+            bg=T.resolve(T.TREE_HEAD), fg=T.resolve(T.TREE_TEXT),
+            activebackground=T.resolve(T.ACCENT),
+            activeforeground=T.resolve(T.ON_ACCENT),
+            bd=1, relief="flat",
+            font=(self._fonts.ui_family, 11))
+        menu.add_command(label=i18n.t("dt.sort_asc"),
+                         command=lambda: self.sort_explicit(col, False))
+        menu.add_command(label=i18n.t("dt.sort_desc"),
+                         command=lambda: self.sort_explicit(col, True))
+        if self._sort_col == col:
+            menu.add_command(label=i18n.t("dt.sort_clear"),
+                             command=self.clear_sort)
+        menu.add_separator()
+        menu.add_command(label=i18n.t("dt.rename"),
+                         command=lambda: self._column_action(col, "rename"))
+        menu.add_command(label=i18n.t("dt.hide"),
+                         command=lambda: self._column_action(col, "hide"))
+        if self._on_column_action:
+            menu.add_separator()
+            menu.add_command(label=i18n.t("dt.calc", letter=self._letters.get(col, "")),
+                             command=lambda: self._column_action(col, "calc"))
+        try:
+            menu.tk_popup(event.x_root, event.y_root)
+        finally:
+            menu.grab_release()
+
+    def _column_action(self, col, action):
+        if self._on_column_action:
+            self._on_column_action(col, action)
+
+    def _header_col_at(self, x, y):
+        """返回 (x, y) 处的表头列名；不在表头上返回 None。"""
+        region = self.tree.identify_region(x, y)
+        if region not in ("heading", "separator"):
+            return None
+        col_id = self.tree.identify_column(x)
+        if not col_id or col_id == "#0":
+            return None
+        idx = int(col_id.replace("#", "")) - 1
+        cols = [str(c) for c in self.tree["columns"]]
+        if 0 <= idx < len(cols):
+            return cols[idx]
+        return None
 
     def _on_double_click(self, event):
         # 双击复制单元格内容
@@ -294,3 +398,110 @@ class DataTable(ctk.CTkFrame):
     def _export(self):
         if self._on_export and self.df is not None:
             self._on_export(self.df)
+
+    # ---------- 长按拖动换列序 ----------
+    # 手势：按住表头 400ms 或按住后横移超过阈值 → 进入拖动；松手时落在哪个
+    # 表头上就插到它前面/后面（按指针在目标表头的左半/右半判断）。
+    # 快速单击表头不再有排序语义（排序走右键菜单），所以单击永远无副作用。
+    _DRAG_THRESHOLD_PX = 8
+
+    def _on_press(self, event):
+        self._cancel_drag()
+        if event.x is None:
+            return
+        col = self._header_col_at(event.x, event.y)
+        if not col:
+            return
+        self._drag = {"col": col, "target": None, "before": True,
+                      "sx": event.x, "armed": False}
+        self._press_job = self.after(self._HOLD_MS, self._arm_drag)
+
+    def _arm_drag(self):
+        self._press_job = None
+        if self._drag and not self._drag["armed"]:
+            self._drag["armed"] = True
+            try:
+                self.tree.configure(cursor="fleur")
+            except Exception:
+                pass
+
+    def _on_drag_motion(self, event):
+        if not self._drag:
+            return
+        if not self._drag["armed"]:
+            # 未到长按时限就大幅横移：视为拖动手势，立即武装
+            if abs(event.x - self._drag["sx"]) >= self._DRAG_THRESHOLD_PX:
+                if self._press_job:
+                    self.after_cancel(self._press_job)
+                    self._press_job = None
+                self._arm_drag()
+            else:
+                return
+        target = self._header_col_at(event.x, event.y)
+        before = True
+        if target and target != self._drag["col"]:
+            span = self._heading_span(target)
+            if span:
+                before = event.x < (span[0] + span[1]) / 2
+        self._set_drop_marker(target, before)
+
+    def _heading_span(self, col):
+        """目标表头在屏幕上的 (x0, x1)，粗略即可（用于判断前/后半）。"""
+        total = 0
+        spans = {}
+        for c in self.tree["columns"]:
+            w = int(self.tree.column(c, "width") or 0)
+            spans[c] = (total, total + w)
+            total += w
+        if col not in spans or total <= 0:
+            return None
+        xoff = self.tree.xview()[0] * total
+        x0, x1 = spans[col]
+        return (x0 - xoff, x1 - xoff)
+
+    def _set_drop_marker(self, target, before):
+        d = self._drag
+        if not d or (d["target"] == target and d["before"] == before):
+            return
+        self._clear_drop_marker()
+        d["target"], d["before"] = target, before
+        if target and target != d["col"]:
+            mark = "▌ " if before else " ▐"
+            self.tree.heading(target, text=self._heading_text(target) + mark)
+
+    def _clear_drop_marker(self):
+        d = self._drag
+        if d and d["target"] and d["target"] != d["col"]:
+            try:
+                self.tree.heading(d["target"], text=self._heading_text(d["target"]))
+            except Exception:
+                pass
+
+    def _on_release(self, event):
+        if self._press_job:
+            self.after_cancel(self._press_job)
+            self._press_job = None
+        d, self._drag = self._drag, None
+        try:
+            self.tree.configure(cursor="")
+        except Exception:
+            pass
+        if not d or not d["armed"] or not self._on_columns_reordered:
+            self._refresh_headings()
+            return
+        target, before = d["target"], d["before"]
+        self._refresh_headings()
+        if target and target != d["col"]:
+            self._on_columns_reordered(d["col"], target, before)
+
+    def _cancel_drag(self):
+        if self._press_job:
+            self.after_cancel(self._press_job)
+            self._press_job = None
+        if self._drag:
+            self._clear_drop_marker()
+            try:
+                self.tree.configure(cursor="")
+            except Exception:
+                pass
+        self._drag = None

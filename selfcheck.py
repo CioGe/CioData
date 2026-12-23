@@ -577,6 +577,38 @@ def main():
         if os.path.exists(_bad_path):
             os.remove(_bad_path)
 
+    # 指标-问题一致性护栏：防「问失败、答成功」的历史锚定错配
+    _guard_yaml = ("meta:\n  name: g\n  table: df\n"
+                   "metrics:\n"
+                   "  success_count:\n    name: 成功数量\n"
+                   "    synonyms: [刷写成功, 成功数]\n"
+                   "    condition: \"1=1\"\n"
+                   "  Fatal_Major:\n    name: 失败数\n"
+                   "    synonyms: [刷写失败, 失败数, failed]\n"
+                   "    condition: \"1=1\"\n"
+                   "dimensions:\n  wave:\n    name: 波次\n    column: wave\n"
+                   "time_presets:\n  all:\n    name: All\n    sql: \"\"\n")
+    _fd2, _gpath = _tf.mkstemp(suffix=".yaml")
+    try:
+        os.write(_fd2, _guard_yaml.encode("utf-8"))
+        os.close(_fd2)
+        _g = _sl.load_file(_gpath)
+        check("护栏：问失败选成功 → 拦截",
+              _g.metric_match_error("wave8失败的车都是哪些", "success_count") != "")
+        check("护栏：问失败选失败 → 放行",
+              _g.metric_match_error("wave8失败的车都是哪些", "Fatal_Major") == "")
+        check("护栏：问题无指标词 → 放行（不猜暗枪）",
+              _g.metric_match_error("wave8的车有多少", "success_count") == "")
+        check("护栏：英文同义词可拦截",
+              _g.metric_match_error("how many failed in wave8", "success_count") != "")
+        check("护栏：英文同义词正确选择 → 放行",
+              _g.metric_match_error("how many failed in wave8", "Fatal_Major") == "")
+    finally:
+        if os.path.exists(_gpath):
+            os.remove(_gpath)
+    check("App 已接入指标-措辞护栏", "metric_match_error" in app_src)
+    check("App 历史锚定强调包裹已接线", "【当前问题】" in app_src)
+
     _old_i18n = ("sidebar.prompts", "prompt.template", "prompt.rules",
                  "prompt.adv_show", "prompt.adv_hide", "prompt.adv_reset",
                  "prompt.custom_rules_header", "prompt.custom_rules_placeholder")
@@ -1338,7 +1370,7 @@ def main():
     check("配置弹窗可拉伸/最大化，且不超出屏幕（小屏截断修复）",
           "self.resizable(True, True)" in _dd_src2
           and "min(h, sh - 100)" in _dd_src2)
-    check("图表配置弹窗的配色/预览/按钮全部在滚动区内（滚动条管整个窗口）",
+    check("配置弹窗的配色/预览/按钮全部在滚动区内（滚动条管整个窗口）",
           "self.footer(self._body, padx=0)" in _dd_src2
           and "ctk.CTkFrame(self._body, fg_color=T.SURFACE" in _dd_src2
           and "CTkLabel(self._body" in _dd_src2)
@@ -1371,10 +1403,12 @@ def main():
           "build_prompt_options" in _app_src and "log.step.opts" in _app_src)
     _rlv_src = open(os.path.join(_PROJECT, "ui", "run_log_view.py"),
                     encoding="utf-8").read()
-    check("运行中的日志卡片显示「生成中」",
+    check("运行日志有运行中状态（log.running）",
           "log.running" in _rlv_src)
-    check("重画时保留用户展开的步骤",
+    check("运行日志卡片可展开收起（_open）",
           "self._open" in _rlv_src)
+    check("RunLogView 最新在最下（与对话一致）",
+          "reversed(" not in _rlv_src and "_scroll_bottom" in _rlv_src)
 
     _lab_keys = ("dash.label.show", "dash.label.show_cat", "dash.label.size",
                   "dash.label.auto", "dash.label.reset", "dash.label.hint",
@@ -1625,6 +1659,7 @@ def main():
           all(k in i18n._STRINGS["zh"] and k in i18n._STRINGS["en"] for k in
               ("project.close_dirty_title", "project.close_dirty_body",
                "project.close_dirty_hint", "common.save", "common.dont_save")))
+
     _sb_src = open(os.path.join(_PROJECT, "ui", "sidebar.py"),
                    encoding="utf-8").read()
     check("侧栏三张卡片都挂上了图标",
@@ -2250,6 +2285,158 @@ def main():
           "省略" in _bfacts or "过长" in _bfacts, _bfacts[-100:])
     check("截断后总长仍受控",
           len(_bfacts) <= _dai.MAX_FACTS_CHARS + 240, len(_bfacts))
+
+    # ---------- 18. 计算列 + 语义层 expression 派生指标 ----------
+    print("\n[18] 计算列（字母代号公式 / SQL 物化）+ expression 派生指标")
+    import calc_columns as _cc
+    import semantic_layer as _sl4
+
+    check("字母代号：0→A, 25→Z, 26→AA, 701→ZZ",
+          _cc.letter_for_index(0) == "A" and _cc.letter_for_index(25) == "Z"
+          and _cc.letter_for_index(26) == "AA" and _cc.letter_for_index(701) == "ZZ",
+          _cc.letter_for_index(701))
+
+    _cdf = pd.DataFrame({"城市": ["京", "沪", "穗"], "额": [10.0, 20.0, 30.0],
+                         "本": [1.0, 2.0, 3.0]})
+    _lm = _cc.letters_for_columns(_cdf.columns)
+    check("letters_for_columns 按位置生成", _lm == {"城市": "A", "额": "B", "本": "C"},
+          _lm)
+
+    for _bad, _why in [
+        ("A +", "悬空运算符"),
+        ("(A + B", "括号不匹配"),
+        ("A + B)", "括号不匹配"),
+        ("A; DROP TABLE df", "分号"),
+        ("A = B", "比较符"),
+        ("A < B", "比较符"),
+        ("FOO(A)", "未知函数"),
+        ("SUM(A", "括号不匹配"),
+        ("1.2.3 + A", "非法小数点"),
+        ("A.B + 1", "标识符带点"),
+        ("A || 'x'", "非法字符 |"),
+        ("A + 'b", "未闭合字符串"),
+        ("123", "纯数字无列引用"),
+        ("'甲' + '乙'", "只有字面量无列引用"),
+        ("SELECT A FROM df", "子查询/标识符白名单外"),
+    ]:
+        _okf, _errf = _cc.validate_formula(_bad, _lm)
+        check(f"拒绝公式（{_why}）", not _okf, _errf)
+
+    for _good in ["A", "A + B", "(A - B) * 2", "ROUND(A / B * 100, 1)",
+                  "COALESCE(A, 0) + B", "SUM(A) + MAX(B)", "A + '常数'"]:
+        _okg, _errg = _cc.validate_formula(_good, _lm)
+        check(f"接受公式（{_good}）", _okg, _errg)
+
+    # 翻译：代号 → 引用列名（中文列名加引号）
+    _sqlt, _errt = _cc.formula_to_sql("ROUND((B - C) / B * 100, 1)", _lm)
+    check("公式翻译成 SQL（中文列名安全引用）",
+          _errt == "" and _sqlt == 'ROUND((“额” - “本”) / “额” * 100, 1)'.replace("“", '"').replace("”", '"'),
+          _sqlt)
+    _okv2, _ = validate_sql("SELECT %s FROM df" % _sqlt)
+    check("翻译结果仍通过只读校验", _okv2)
+
+    # 注入负载：分号留在字面量里，只读校验两道都不误伤、也拦得住
+    _sqlp, _errp = _cc.formula_to_sql("B + '); DROP TABLE df; --'", _lm)
+    _okp, _ = validate_sql("SELECT *, (%s) AS x FROM df" % _sqlp)
+    _resp, _errp2 = execute_sql(_cdf, "SELECT *, (%s) AS x FROM df" % _sqlp)
+    check("注入负载被锁进字符串字面量（表没被 DROP，行数不变）",
+          _errp == "" and _okp and _errp2 == "" and len(_resp) == 3,
+          (_errp, _okp, _errp2))
+
+    # 物化：行内表达式 + 聚合常量列
+    _sql1, _e1 = _cc.build_add_column_sql("B - C", _lm, "毛利")
+    _r1, _e1b = execute_sql(_cdf, _sql1)
+    check("行内计算列物化（每行各自的值）",
+          _e1 == "" and _e1b == "" and _r1["毛利"].tolist() == [9.0, 18.0, 27.0],
+          (_e1, _e1b))
+    _sql2, _e2 = _cc.build_add_column_sql("SUM(B) + MAX(C)", _lm, "总量")
+    _r2, _e2b = execute_sql(_cdf, _sql2)
+    check("聚合公式物化成常量列（不折叠行数）",
+          _e2 == "" and _e2b == "" and len(_r2) == 3
+          and _r2["总量"].tolist() == [63.0, 63.0, 63.0],
+          (_e2, _e2b))
+
+    # 列名校验：空 / 重名 / 危险字符
+    _okn, _ = _cc.validate_new_column_name("", ["a"])
+    _okn2, _ = _cc.validate_new_column_name("额", _cdf.columns)
+    _okn3, _ = _cc.validate_new_column_name('x"; DROP', _cdf.columns)
+    _okn4, _ = _cc.validate_new_column_name("新列", _cdf.columns)
+    check("新列名：空/重名/引号一律拒绝，正常名通过",
+          (not _okn) and (not _okn2) and (not _okn3) and _okn4)
+
+    # 语义层 expression 派生指标
+    _yex = ("meta:\n  name: t\n  table: df\n"
+            "metrics:\n  gm:\n    name: 毛利\n    condition: \"1=1\"\n"
+            "    aggregation: sum\n    expression: sale - cost\n"
+            "dimensions:\n  city:\n    name: 城市\n    column: city\n"
+            "time_presets:\n  all:\n    name: All\n    sql: \"\"\n")
+    _fdx, _px = tempfile.mkstemp(suffix=".yaml")
+    try:
+        os.write(_fdx, _yex.encode("utf-8"))
+        os.close(_fdx)
+        _slx = _sl4.load_file(_px)
+        _cs = _slx.compile({"metric": "gm", "filters": [], "time_range": {"preset": "all"},
+                            "group_by": ["city"]},
+                           known_columns=["city", "sale", "cost"])
+        check("expression 指标编译：SUM((sale - cost))",
+              "SUM((sale - cost))" in _cs, _cs)
+        # 编译期真实列名校验：引用不存在的列必须拦下
+        try:
+            _slx.compile({"metric": "gm", "filters": [], "time_range": {"preset": "all"}},
+                         known_columns=["city", "sale"])
+            check("expression 引用不存在的列在编译期被拦", False, "没有报错")
+        except _sl4.SemanticError as _ex:
+            check("expression 引用不存在的列在编译期被拦", "不存在" in str(_ex), _ex)
+    finally:
+        if os.path.exists(_px):
+            os.remove(_px)
+
+    # expression 的加载期护栏
+    for _ybad2, _why2 in [
+        ("expression: sale - cost\n    value_column: sale\n", "与 value_column 互斥"),
+        ("expression: SUM(sale)\n", "表达式里不允许聚合"),
+        ("expression: sale - cost; DROP\n", "只读关键字"),
+    ]:
+        _yb = _yex.replace("    expression: sale - cost\n", "    " + _ybad2.strip("\n") + "\n")
+        _fdy, _py = tempfile.mkstemp(suffix=".yaml")
+        try:
+            os.write(_fdy, _yb.encode("utf-8"))
+            os.close(_fdy)
+            try:
+                _sl4.load_file(_py)
+                check(f"拒绝 expression（{_why2}）", False, "没有报错")
+            except _sl4.SemanticError:
+                check(f"拒绝 expression（{_why2}）", True)
+        finally:
+            if os.path.exists(_py):
+                os.remove(_py)
+
+    # meta.columns 声明时，加载期即校验未知标识符
+    _ymc = _yex.replace("  table: df\n", "  table: df\n  columns:\n    - city\n    - sale\n    - cost\n")
+    _ymc_bad = _yex.replace("  table: df\n", "  table: df\n  columns:\n    - city\n    - sale\n")
+    _fdm, _pm = tempfile.mkstemp(suffix=".yaml")
+    try:
+        os.write(_fdm, _ymc.encode("utf-8"))
+        os.close(_fdm)
+        _sl4.load_file(_pm)
+        check("meta.columns 与 expression 一致时加载通过", True)
+    except _sl4.SemanticError as _em:
+        check("meta.columns 与 expression 一致时加载通过", False, _em)
+    finally:
+        if os.path.exists(_pm):
+            os.remove(_pm)
+    _fdn, _pn = tempfile.mkstemp(suffix=".yaml")
+    try:
+        os.write(_fdn, _ymc_bad.encode("utf-8"))
+        os.close(_fdn)
+        try:
+            _sl4.load_file(_pn)
+            check("meta.columns 缺列时加载期拒绝", False, "没有报错")
+        except _sl4.SemanticError as _en:
+            check("meta.columns 缺列时加载期拒绝", "cost" in str(_en), _en)
+    finally:
+        if os.path.exists(_pn):
+            os.remove(_pn)
 
     print("\n" + "=" * 56)
     if _FAIL == 0:

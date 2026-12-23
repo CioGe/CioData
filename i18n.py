@@ -447,6 +447,56 @@ _STRINGS = {
         "dash.err.series_capped": "系列过多，已截断",
         "dash.err.categories_capped": "类别过多，已截断",
         "dash.err.pie_first_series": "饼图只显示第一个度量",
+
+        # ==================== 数据表 · 列操作 ====================
+        "dt.sort_asc": "↑ 升序",
+        "dt.sort_desc": "↓ 降序",
+        "dt.sort_clear": "取消排序",
+        "dt.rename": "重命名列…",
+        "dt.hide": "隐藏此列",
+        "dt.calc": "＋ 新增计算列",
+        "dt.help": "？ 帮助",
+        "dt.hide_last": "至少保留一个可见列",
+        "dt.rename_title": "重命名列",
+        "dt.rename_prefix": "当前列：{old}\n列代号 {letter} 保持不变——计算列公式和 AI 引用都不受重命名影响。",
+        "dt.rename_label": "新列名",
+        "dt.rename_btn": "重命名",
+        "dt.calc_title": "新增计算列",
+        "dt.calc_formula": "公式（列用字母代号引用，点击下方代号插入）",
+        "dt.calc_ph": "例如：ROUND((A - B) / A * 100, 1)",
+        "dt.calc_name": "新列名",
+        "dt.calc_btn": "新增",
+        "dt.calc_preview_btn": "预览",
+        "dt.calc_preview_ok": "前几行结果：{vals}",
+        "dt.calc_preview_err": "无法计算：{err}",
+        "dt.calc_letter_tip": "{letter} = {col}",
+        "status.col_renamed": "列已重命名：{old} → {new}",
+        "status.col_hidden": "已隐藏列「{name}」，在左侧「显示字段」重新勾选即可找回",
+        "status.col_added": "已新增计算列「{name}」",
+        "status.col_reordered": "列序已调整",
+        "status.col_action_failed": "操作失败：{err}",
+
+        # ==================== 数据页帮助 ====================
+        "help.title": "数据处理页速查",
+        "help.content": (
+            "【列代号 A / B / C …】\n"
+            "表头里列名前的字母是这一列的位置代号（和 Excel 一样）：重命名列不影响代号，"
+            "拖动换列序则代号跟着位置走。计算列公式用代号引用列，"
+            "所以重命名不会把已有约定弄乱。\n\n"
+            "【右键表头】\n"
+            "排序（升序 / 降序 / 取消）、重命名、隐藏此列、新增计算列。\n"
+            "左键单击表头不再排序，避免误触。\n\n"
+            "【拖动换列序】\n"
+            "按住表头约半秒（或按住后直接横移），拖到目标列上松手即可换位；"
+            "落在目标列左半边插到它前面，右半边插到它后面。\n\n"
+            "【新增计算列】\n"
+            "公式用字母代号写算术表达式，例如 ROUND((A - B) / A * 100, 1)。支持 "
+            "+ - * / % 和常用函数（ROUND / ABS / COALESCE / IFNULL / UPPER / LOWER…）。"
+            "聚合函数（SUM / AVG / COUNT / MIN / MAX）也可以用，结果会物化成整列相同的常量列。"
+            "新列会真实追加到当前结果集里，可导出、可继续出图。\n\n"
+            "【隐藏列】\n"
+            "右键「隐藏此列」只是当前视图不显示，左侧「显示字段」重新勾选即可找回；"
+            "隐藏列的代号仍然保留，公式不受影响。"),
     },
     # ==================== English ====================
     "en": {
@@ -890,6 +940,60 @@ _STRINGS = {
         "dash.err.series_capped": "Too many series, truncated",
         "dash.err.categories_capped": "Too many categories, truncated",
         "dash.err.pie_first_series": "Pie shows the first value only",
+
+        # ==================== Data table · column actions ====================
+        "dt.sort_asc": "↑ Ascending",
+        "dt.sort_desc": "↓ Descending",
+        "dt.sort_clear": "Clear sort",
+        "dt.rename": "Rename column…",
+        "dt.hide": "Hide this column",
+        "dt.calc": "＋ Add calculated column",
+        "dt.help": "? Help",
+        "dt.hide_last": "Keep at least one column visible",
+        "dt.rename_title": "Rename column",
+        "dt.rename_prefix": "Current column: {old}\nColumn letter {letter} stays the same — formulas and AI references survive renames.",
+        "dt.rename_label": "New name",
+        "dt.rename_btn": "Rename",
+        "dt.calc_title": "Add calculated column",
+        "dt.calc_formula": "Formula (refer to columns by letter; click a letter below to insert)",
+        "dt.calc_ph": "e.g. ROUND((A - B) / A * 100, 1)",
+        "dt.calc_name": "New column name",
+        "dt.calc_btn": "Add",
+        "dt.calc_preview_btn": "Preview",
+        "dt.calc_preview_ok": "First rows: {vals}",
+        "dt.calc_preview_err": "Cannot compute: {err}",
+        "dt.calc_letter_tip": "{letter} = {col}",
+        "status.col_renamed": "Column renamed: {old} → {new}",
+        "status.col_hidden": "Hidden \"{name}\" — re-check it under Visible Fields on the left",
+        "status.col_added": "Added calculated column \"{name}\"",
+        "status.col_reordered": "Column order changed",
+        "status.col_action_failed": "Operation failed: {err}",
+
+        # ==================== Data view help ====================
+        "help.title": "Data view quick help",
+        "help.content": (
+            "[Column letters A / B / C ...]\n"
+            "The letter in front of each column name is that column's positional ID "
+            "(just like Excel): renaming a column keeps its letter; reordering moves the "
+            "letter with the position. Calculated-column formulas reference columns by "
+            "letter, so renames never break the convention.\n\n"
+            "[Right-click a column header]\n"
+            "Sort (ascending / descending / clear), rename, hide, add a calculated column.\n"
+            "Left-click no longer sorts — no more accidental re-ordering.\n\n"
+            "[Drag to reorder]\n"
+            "Press and hold a header for about half a second (or hold and move), drag it "
+            "onto another column and release: drop on the left half to insert before, "
+            "right half to insert after.\n\n"
+            "[Calculated columns]\n"
+            "Write an arithmetic expression with column letters, e.g. ROUND((A - B) / A * 100, 1). "
+            "Supports + - * / % and common functions (ROUND / ABS / COALESCE / IFNULL / UPPER / LOWER...). "
+            "Aggregates (SUM / AVG / COUNT / MIN / MAX) also work — the result is materialized "
+            "as a constant column. The new column is really appended to the current result and "
+            "can be exported and charted.\n\n"
+            "[Hidden columns]\n"
+            "Hiding a column only removes it from the current view; re-check it under "
+            "Visible Fields on the left. Hidden columns keep their letters, so formulas "
+            "stay intact."),
     },
 }
 
