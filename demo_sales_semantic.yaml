@@ -1,0 +1,118 @@
+# CioData 演示语义层：内置示例销售数据（示例销售数据.xlsx / 销售订单）
+# 方言：本地 Excel/CSV → SQLite
+meta:
+  name: 销售演示语义层
+  description: CioData 内置示例销售数据（500 行 × 13 列）
+  table: df
+  time_column: 订单日期
+  columns:
+    - 订单编号
+    - 订单日期
+    - 城市
+    - 渠道
+    - 商品名称
+    - 商品类别
+    - 客户等级
+    - 单价
+    - 数量
+    - 折扣
+    - 成本
+    - 销售额
+    - 利润
+
+metrics:
+  total_sales:
+    name: 总销售额
+    synonyms:
+      - 销售额
+      - 销售总额
+      - 营收
+    description: 销售额列求和
+    condition: "1 = 1"
+    aggregation: sum
+    value_column: 销售额
+
+  total_profit:
+    name: 总利润
+    synonyms:
+      - 利润
+      - 利润总额
+    description: 利润列求和
+    condition: "1 = 1"
+    aggregation: sum
+    value_column: 利润
+
+  order_count:
+    name: 订单数
+    synonyms:
+      - 订单量
+      - 笔数
+      - 单量
+    description: 订单记录条数
+    condition: "1 = 1"
+    aggregation: count
+    value_column: ""
+
+dimensions:
+  city:
+    name: 城市
+    synonyms:
+      - 地区
+      - 区域
+    column: 城市
+    enum_values:
+      - 北京
+      - 上海
+      - 广州
+      - 深圳
+      - 杭州
+      - 成都
+      - 武汉
+      - 南京
+      - 重庆
+      - 西安
+
+  channel:
+    name: 渠道
+    synonyms:
+      - 销售渠道
+    column: 渠道
+    enum_values:
+      - 京东自营
+      - 天猫超市
+      - 抖音直播
+      - 线上旗舰店
+      - 线下门店
+
+  category:
+    name: 商品类别
+    synonyms:
+      - 类目
+      - 品类
+    column: 商品类别
+    enum_values:
+      - 电脑
+      - 穿戴
+      - 外设
+      - 音频
+      - 存储
+
+  level:
+    name: 客户等级
+    synonyms:
+      - 客户
+      - 会员等级
+    column: 客户等级
+    enum_values:
+      - 普通会员
+      - 银卡会员
+      - 金卡会员
+      - 钻石会员
+
+time_presets:
+  all:
+    name: 全部时间
+    synonyms:
+      - 不限时间
+      - 所有时间
+    sql: ""

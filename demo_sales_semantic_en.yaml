@@ -1,0 +1,113 @@
+# CioData demo semantic layer: built-in sample sales data (sample_sales_data_en.xlsx / Sales Orders)
+# Dialect: local Excel/CSV -> SQLite
+meta:
+  name: Sales Demo (EN)
+  description: Built-in sample electronics sales data (500 rows x 13 columns)
+  table: df
+  time_column: Order Date
+  columns:
+    - Order ID
+    - Order Date
+    - City
+    - Channel
+    - Product
+    - Category
+    - Customer Level
+    - Unit Price
+    - Quantity
+    - Discount
+    - Cost
+    - Sales Amount
+    - Profit
+
+metrics:
+  total_sales:
+    name: Total Sales
+    synonyms:
+      - Sales
+      - Total Revenue
+    description: Sum of the Sales Amount column
+    condition: "1 = 1"
+    aggregation: sum
+    value_column: Sales Amount
+
+  total_profit:
+    name: Total Profit
+    synonyms:
+      - Profit
+      - Total Profit
+    description: Sum of the Profit column
+    condition: "1 = 1"
+    aggregation: sum
+    value_column: Profit
+
+  order_count:
+    name: Order Count
+    synonyms:
+      - Orders
+      - Number of Orders
+    description: Number of order records
+    condition: "1 = 1"
+    aggregation: count
+    value_column: ""
+
+dimensions:
+  city:
+    name: City
+    synonyms:
+      - Region
+    column: City
+    enum_values:
+      - New York
+      - London
+      - Paris
+      - Berlin
+      - Tokyo
+      - Seoul
+      - Singapore
+      - Sydney
+      - Toronto
+      - Dubai
+
+  channel:
+    name: Channel
+    synonyms:
+      - Sales Channel
+    column: Channel
+    enum_values:
+      - JD Self-run
+      - Tmall Supermarket
+      - Livestream
+      - Online Flagship
+      - Offline Store
+
+  category:
+    name: Category
+    synonyms:
+      - Product Category
+    column: Category
+    enum_values:
+      - Computer
+      - Wearables
+      - Peripherals
+      - Audio
+      - Storage
+
+  level:
+    name: Customer Level
+    synonyms:
+      - Customer
+      - Tier
+    column: Customer Level
+    enum_values:
+      - Regular
+      - Silver
+      - Gold
+      - Diamond
+
+time_presets:
+  all:
+    name: All time
+    synonyms:
+      - No time filter
+    sql: ""

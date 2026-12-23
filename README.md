@@ -227,6 +227,8 @@ The repo ships two ready-to-open demo datasets (500 rows × 13 columns each: ord
 
 Load one and ask in plain language, e.g. *"top 10 products by profit in Beijing"*.
 
+Two ready-made semantic-layer files ship for the demo data: [`demo_sales_semantic.yaml`](demo_sales_semantic.yaml) (Chinese) and [`demo_sales_semantic_en.yaml`](demo_sales_semantic_en.yaml) (English). Load one with the 🧩 Semantic Layer button to try the YAML → intent JSON → SQL flow.
+
 ---
 
 ## 📦 Dependencies
